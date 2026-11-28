@@ -18,6 +18,7 @@ import java.util.UUID
 import kotlin.reflect.full.createType
 import kotlin.reflect.typeOf
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -107,6 +108,147 @@ data class SchemaFlags(
     val optionalCount: Int? = null,
 ) : Command<Unit>
 
+@JvmInline value class SchemaOrderId(val value: String)
+
+@JvmInline value class SchemaQty(val n: Int)
+
+@MessageType("fixtures.Wrapped")
+data class SchemaWrapped(val id: SchemaOrderId, val qty: SchemaQty, val maybe: SchemaOrderId?) : Command<Unit>
+
+@MessageType("fixtures.Numbers")
+data class SchemaNumbers(val any: Number, val big: java.math.BigInteger, val u: UInt, val dec: java.math.BigDecimal, val letter: Char, val letters: CharArray) :
+    Command<Unit>
+
+sealed interface SchemaShape
+
+data class SchemaCircle(val r: Int) : SchemaShape
+
+abstract class SchemaAbstractBase(val a: Int)
+
+@MessageType("fixtures.Sealed")
+data class SchemaHoldsSealed(val shape: SchemaShape) : Command<Unit>
+
+@MessageType("fixtures.Abstract")
+data class SchemaHoldsAbstract(val base: SchemaAbstractBase) : Command<Unit>
+
+@MessageType("fixtures.Interface")
+data class SchemaHoldsInterface(val comparable: Comparable<String>) : Command<Unit>
+
+@MessageType("fixtures.JavaClass")
+data class SchemaHoldsJava(val at: java.util.Date) : Command<Unit>
+
+@MessageType("fixtures.JavaOptional")
+data class SchemaHoldsOptional(val maybe: java.util.Optional<String>) : Command<Unit>
+
+@MessageType("fixtures.Local")
+data class SchemaHoldsLocal(val day: java.time.LocalDate) : Command<Unit>
+
+@MessageType("fixtures.KotlinDuration")
+data class SchemaHoldsKotlinDuration(val wait: kotlin.time.Duration) : Command<Unit>
+
+@MessageType("fixtures.IntKeys")
+data class SchemaIntKeys(val byId: Map<Int, String>) : Command<Unit>
+
+@MessageType("fixtures.EnumKeys")
+data class SchemaEnumKeys(val byColour: Map<SchemaColour, String>) : Command<Unit>
+
+@MessageType("fixtures.Singleton")
+object SchemaSingleton : Command<Unit>
+
+enum class SchemaIndexed { FIRST, SECOND }
+
+enum class SchemaNamed(@get:com.fasterxml.jackson.annotation.JsonValue val wire: String) { A("alpha"), B("beta") }
+
+enum class SchemaNumberValued(@get:com.fasterxml.jackson.annotation.JsonValue val wire: Int) { ONE(1), TWO(2) }
+
+@MessageType("fixtures.Enums")
+data class SchemaEnums(val named: SchemaNamed) : Command<Unit>
+
+@MessageType("fixtures.NumberEnum")
+data class SchemaNumberEnum(val numbered: SchemaNumberValued) : Command<Unit>
+
+@MessageType("fixtures.Inclusion")
+data class SchemaInclusion(
+    val always: String,
+    @param:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) val nonEmpty: List<String>,
+    @param:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT) val nonDefault: Int,
+    @param:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_ABSENT) val nonAbsent: String,
+    @param:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) val nonNull: String,
+) : Command<Unit>
+
+@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+@MessageType("fixtures.ClassInclusion")
+data class SchemaClassInclusion(val a: String, val b: List<String>) : Command<Unit>
+
+@MessageType("fixtures.Computed")
+data class SchemaComputed(val width: Int, val height: Int) : Command<Unit> {
+    val area: Int get() = width * height
+}
+
+data class SchemaExpand<T>(val value: T, val next: SchemaExpand<List<T>>?)
+
+@MessageType("fixtures.Expand")
+data class SchemaHoldsExpand(val e: SchemaExpand<String>) : Command<Unit>
+
+data class SchemaD0(val a: String)
+data class SchemaD1(val a: SchemaD0, val b: SchemaD0, val c: SchemaD0, val d: SchemaD0)
+data class SchemaD2(val a: SchemaD1, val b: SchemaD1, val c: SchemaD1, val d: SchemaD1)
+data class SchemaD3(val a: SchemaD2, val b: SchemaD2, val c: SchemaD2, val d: SchemaD2)
+data class SchemaD4(val a: SchemaD3, val b: SchemaD3, val c: SchemaD3, val d: SchemaD3)
+data class SchemaD5(val a: SchemaD4, val b: SchemaD4, val c: SchemaD4, val d: SchemaD4)
+data class SchemaD6(val a: SchemaD5, val b: SchemaD5, val c: SchemaD5, val d: SchemaD5)
+
+@MessageType("fixtures.Huge")
+data class SchemaHuge(val tree: SchemaD6) : Command<Unit>
+
+data class SchemaC0(val a: String)
+data class SchemaC1(val next: List<SchemaC0>)
+data class SchemaC2(val next: List<SchemaC1>)
+data class SchemaC3(val next: List<SchemaC2>)
+data class SchemaC4(val next: List<SchemaC3>)
+data class SchemaC5(val next: List<SchemaC4>)
+data class SchemaC6(val next: List<SchemaC5>)
+data class SchemaC7(val next: List<SchemaC6>)
+data class SchemaC8(val next: List<SchemaC7>)
+data class SchemaC9(val next: List<SchemaC8>)
+data class SchemaC10(val next: List<SchemaC9>)
+data class SchemaC11(val next: List<SchemaC10>)
+data class SchemaC12(val next: List<SchemaC11>)
+data class SchemaC13(val next: List<SchemaC12>)
+data class SchemaC14(val next: List<SchemaC13>)
+data class SchemaC15(val next: List<SchemaC14>)
+data class SchemaC16(val next: List<SchemaC15>)
+data class SchemaC17(val next: List<SchemaC16>)
+data class SchemaC18(val next: List<SchemaC17>)
+data class SchemaC19(val next: List<SchemaC18>)
+data class SchemaC20(val next: List<SchemaC19>)
+data class SchemaC21(val next: List<SchemaC20>)
+data class SchemaC22(val next: List<SchemaC21>)
+data class SchemaC23(val next: List<SchemaC22>)
+data class SchemaC24(val next: List<SchemaC23>)
+data class SchemaC25(val next: List<SchemaC24>)
+data class SchemaC26(val next: List<SchemaC25>)
+data class SchemaC27(val next: List<SchemaC26>)
+data class SchemaC28(val next: List<SchemaC27>)
+data class SchemaC29(val next: List<SchemaC28>)
+data class SchemaC30(val next: List<SchemaC29>)
+data class SchemaC31(val next: List<SchemaC30>)
+data class SchemaC32(val next: List<SchemaC31>)
+data class SchemaC33(val next: List<SchemaC32>)
+data class SchemaC34(val next: List<SchemaC33>)
+data class SchemaC35(val next: List<SchemaC34>)
+data class SchemaC36(val next: List<SchemaC35>)
+data class SchemaC37(val next: List<SchemaC36>)
+data class SchemaC38(val next: List<SchemaC37>)
+data class SchemaC39(val next: List<SchemaC38>)
+data class SchemaC40(val next: List<SchemaC39>)
+
+@MessageType("fixtures.Deep")
+data class SchemaDeep(val chain: SchemaC40) : Command<Unit>
+
+@MessageType("fixtures.Shallow")
+data class SchemaShallow(val chain: SchemaC20) : Command<Unit>
+
 class SchemaGeneratorTest {
     private val resolver = MessageTypeResolver("svc")
     private val generator = SchemaGenerator(resolver)
@@ -114,8 +256,11 @@ class SchemaGeneratorTest {
 
     private fun canon(json: String) = MessageContracts.canonical(json)
 
-    private fun contractsWith(dir: File, vararg resources: Pair<String, String>): MessageContracts {
-        resources.forEach { (name, text) -> File(dir, name).also { it.parentFile.mkdirs() }.writeText(text) }
+    private fun contractsWith(dir: File, vararg resources: Pair<String, String>): MessageContracts =
+        contractsBytes(dir, *resources.map { (name, text) -> name to text.toByteArray(Charsets.UTF_8) }.toTypedArray())
+
+    private fun contractsBytes(dir: File, vararg resources: Pair<String, ByteArray>): MessageContracts {
+        resources.forEach { (name, bytes) -> File(dir, name).also { it.parentFile.mkdirs() }.writeBytes(bytes) }
         val loader = URLClassLoader(arrayOf(dir.toURI().toURL()), SchemaGeneratorTest::class.java.classLoader)
         return MessageContracts(resolver, generator, loader)
     }
@@ -263,7 +408,7 @@ class SchemaGeneratorTest {
         val e = assertThrows<InvalidContractException> { contracts.payload(SchemaTimed::class) }
         assertContains(e.message!!, "fixtures.Timed")
         assertContains(e.message!!, "field 'every'")
-        assertContains(e.message!!, "unsupported type java.time.Duration")
+        assertContains(e.message!!, "time type java.time.Duration")
         assertContains(e.message!!, "snodra/schemas/fixtures.Timed.v1.schema.json")
     }
 
@@ -278,20 +423,54 @@ class SchemaGeneratorTest {
         assertContains(e.message!!, "string keys")
     }
 
-    @Test fun `a classpath override wins is canonicalised and flagged`(@TempDir dir: File) {
+    @Test fun `a classpath override wins is sent as written and flagged`(@TempDir dir: File) {
+        val written = """ { "title" : "mine", "type": "object" } """
         val withOverride = contractsWith(
             dir,
-            "snodra/schemas/fixtures.PlaceOrder.v2.schema.json" to """ { "title" : "mine", "type": "object" } """,
+            "snodra/schemas/fixtures.PlaceOrder.v2.schema.json" to written,
             "snodra/schemas/fixtures.OrderPlaced.v1.schema.json" to """{"type":"object","title":"reply"}""",
         )
         val payload = withOverride.payload(SchemaPlaceOrder::class)
         assertEquals(2, payload.version)
         assertTrue(payload.override)
-        assertEquals("""{"title":"mine","type":"object"}""", payload.schema)
+        assertEquals(written, payload.schema)
         val response = withOverride.response(SchemaPlaceOrder::class)
         assertTrue(response.override)
-        assertEquals("""{"title":"reply","type":"object"}""", response.schema)
+        assertEquals("""{"type":"object","title":"reply"}""", response.schema)
         assertFalse(withOverride.payload(SchemaFree::class).override)
+    }
+
+    @Test fun `an override is sent byte for byte with its numbers and key order untouched`(@TempDir dir: File) {
+        val bytes = "{\"z\":1e2,\"n\":-0.0,\"p\":1.50,\"title\":\"caf\u00e9 \u20ac\",\n  \"a\":[1E+2, 0.10]}\n".toByteArray(Charsets.UTF_8)
+        val withOverride = contractsBytes(dir, "snodra/schemas/fixtures.PlaceOrder.v2.schema.json" to bytes)
+        val document = withOverride.payload(SchemaPlaceOrder::class)
+        assertTrue(document.override)
+        assertContentEquals(bytes, document.schema.toByteArray(Charsets.UTF_8))
+    }
+
+    @Test fun `an override starting with a byte order mark is refused`(@TempDir dir: File) {
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "{}".toByteArray()
+        val e = assertThrows<InvalidContractException> {
+            contractsBytes(dir, "snodra/schemas/fixtures.Free.v1.schema.json" to bytes).payload(SchemaFree::class)
+        }
+        assertContains(e.message!!, "fixtures.Free")
+        assertContains(e.message!!, "starts with a byte order mark")
+    }
+
+    @Test fun `an override that is not valid UTF-8 is refused`(@TempDir dir: File) {
+        val bytes = "{\"a\":\"".toByteArray() + byteArrayOf(0xC3.toByte(), 0x28) + "\"}".toByteArray()
+        val e = assertThrows<InvalidContractException> {
+            contractsBytes(dir, "snodra/schemas/fixtures.Free.v1.schema.json" to bytes).payload(SchemaFree::class)
+        }
+        assertContains(e.message!!, "fixtures.Free")
+        assertContains(e.message!!, "UTF-8")
+    }
+
+    @Test fun `an override with duplicate keys or trailing content is refused`(@TempDir dir: File) {
+        val duplicate = contractsBytes(File(dir, "dup"), "snodra/schemas/fixtures.Free.v1.schema.json" to """{"a":1,"a":2}""".toByteArray())
+        assertContains(assertThrows<InvalidContractException> { duplicate.payload(SchemaFree::class) }.message!!, "fixtures.Free")
+        val trailing = contractsBytes(File(dir, "trail"), "snodra/schemas/fixtures.Free.v1.schema.json" to """{"a":1} {"b":2}""".toByteArray())
+        assertContains(assertThrows<InvalidContractException> { trailing.payload(SchemaFree::class) }.message!!, "fixtures.Free")
     }
 
     @Test fun `an override is found for a reply without a name under the request response title`(@TempDir dir: File) {
@@ -346,6 +525,16 @@ class SchemaGeneratorTest {
         )
     }
 
+    @Test fun `canonical keeps number text as written`() {
+        assertEquals("""{"a":[1e2,-0.0,1.50,1E+2],"b":0.10}""", canon("""{ "b": 0.10, "a": [1e2, -0.0, 1.50, 1E+2] }"""))
+    }
+
+    @Test fun `canonical rejects content that is not one JSON value`() {
+        assertThrows<IllegalArgumentException> { canon("""{"a":1} {"b":2}""") }
+        assertThrows<IllegalArgumentException> { canon("{") }
+        assertThrows<IllegalArgumentException> { canon("""{"a":1,"a":2}""") }
+    }
+
     @Test fun `a message type declares its version and defaults to 1`() {
         assertEquals(2, resolver.versionOf(SchemaPlaceOrder::class))
         assertEquals(1, resolver.versionOf(SchemaOrderPlaced::class))
@@ -357,5 +546,125 @@ class SchemaGeneratorTest {
         assertContains(e.message!!, "fixtures.Zero")
         assertThrows<InvalidContractException> { contracts.payload(SchemaZero::class) }
         assertThrows<InvalidContractException> { resolver.versionOf(SchemaNegative::class) }
+    }
+
+    @Test fun `Number is a number and every numeric width is accepted`() {
+        val schema = contracts.payload(SchemaNumbers::class).schema
+        assertContains(schema, """"any":{"type":"number"}""")
+        assertContains(schema, """"big":{"type":"integer"}""")
+        assertContains(schema, """"u":{"type":"integer"}""")
+        assertContains(schema, """"dec":{"type":"number"}""")
+        assertContains(schema, """"letter":{"type":"string"}""")
+        assertContains(schema, """"letters":{"type":"string"}""")
+    }
+
+    @Test fun `char and char array are one string on the wire`() {
+        val codec = JsonCodec()
+        val written = codec.decodeTree(
+            codec.encode(SchemaNumbers(1, java.math.BigInteger.ONE, 2u, java.math.BigDecimal.TEN, 'x', charArrayOf('a', 'b'))),
+        )
+        assertTrue(written.get("letter").isString)
+        assertTrue(written.get("letters").isString)
+        assertEquals(written.propertyNames().toSet(), codec.decodeTree(contracts.payload(SchemaNumbers::class).schema.toByteArray()).get("properties").propertyNames().toSet())
+    }
+
+    @Test fun `a sealed type is polymorphic and refused`() {
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsSealed::class) }
+        assertContains(e.message!!, "fixtures.Sealed")
+        assertContains(e.message!!, "field 'shape'")
+        assertContains(e.message!!, "is polymorphic")
+        assertContains(e.message!!, "snodra/schemas/fixtures.Sealed.v1.schema.json")
+    }
+
+    @Test fun `an abstract class and an interface are polymorphic and refused`() {
+        assertContains(assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsAbstract::class) }.message!!, "is polymorphic")
+        assertContains(assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsInterface::class) }.message!!, "is polymorphic")
+    }
+
+    @Test fun `a Java class outside the field table is refused`() {
+        for (type in listOf(SchemaHoldsJava::class, SchemaHoldsOptional::class)) {
+            val e = assertThrows<InvalidContractException> { contracts.payload(type) }
+            assertContains(e.message!!, "Java class")
+            assertContains(e.message!!, "snodra/schemas/")
+        }
+    }
+
+    @Test fun `durations and local dates and times are refused`() {
+        assertContains(assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsLocal::class) }.message!!, "java.time.LocalDate")
+        assertContains(assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsKotlinDuration::class) }.message!!, "kotlin.time.Duration")
+    }
+
+    @Test fun `maps keyed by integers or enums are refused`() {
+        assertContains(assertThrows<InvalidContractException> { contracts.payload(SchemaIntKeys::class) }.message!!, "string keys")
+        assertContains(assertThrows<InvalidContractException> { contracts.payload(SchemaEnumKeys::class) }.message!!, "string keys")
+    }
+
+    @Test fun `a value class takes the schema of the wrapped property and matches the codec`() {
+        val schema = JsonCodec().decodeTree(contracts.payload(SchemaWrapped::class).schema.toByteArray())
+        val properties = schema.get("properties")
+        assertEquals("string", properties.get("id").get("type").stringValue(""))
+        assertEquals("integer", properties.get("qty").get("type").stringValue(""))
+        assertTrue(properties.get("maybe").has("anyOf"))
+        assertEquals(listOf("id", "qty"), schema.get("required").values().map { it.stringValue("") })
+        val written = JsonCodec().decodeTree(JsonCodec().encode(SchemaWrapped(SchemaOrderId("o-1"), SchemaQty(3), null)))
+        assertEquals("""{"id":"o-1","qty":3,"maybe":null}""", written.toString())
+    }
+
+    @Test fun `a message that is a Kotlin object is an empty object and encodes`() {
+        assertEquals(canon("""{$schema,"title":"fixtures.Singleton","type":"object"}"""), contracts.payload(SchemaSingleton::class).schema)
+        assertEquals("{}", String(JsonCodec().encode(SchemaSingleton)))
+        assertEquals("{}", String(JsonCodec().encode(SchemaFree())))
+    }
+
+    @Test fun `enum values are the strings the codec writes`() {
+        assertContains(contracts.payload(SchemaEnums::class).schema, """"named":{"enum":["alpha","beta"],"type":"string"}""")
+        assertEquals("\"alpha\"", String(JsonCodec().mapper.writeValueAsBytes(SchemaNamed.A)))
+    }
+
+    @Test fun `an enum that encodes to a non string is refused naming the constant`() {
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaNumberEnum::class) }
+        assertContains(e.message!!, "fixtures.NumberEnum")
+        assertContains(e.message!!, "field 'numbered'")
+        assertContains(e.message!!, "SchemaNumberValued")
+        assertContains(e.message!!, "ONE")
+    }
+
+    @Test fun `a field with a JsonInclude that can omit it is optional`() {
+        val schema = JsonCodec().decodeTree(contracts.payload(SchemaInclusion::class).schema.toByteArray())
+        val required: List<String> = schema.get("required").values().map { it.stringValue("") }
+        assertEquals(listOf("always"), required)
+        assertEquals(5, schema.get("properties").propertyNames().size)
+    }
+
+    @Test fun `a class level JsonInclude makes every field optional`() {
+        val schema = JsonCodec().decodeTree(contracts.payload(SchemaClassInclusion::class).schema.toByteArray())
+        assertFalse(schema.has("required"))
+    }
+
+    @Test fun `computed getters are not described`() {
+        val schema = JsonCodec().decodeTree(contracts.payload(SchemaComputed::class).schema.toByteArray())
+        assertEquals(setOf("width", "height"), schema.get("properties").propertyNames().toSet())
+        assertTrue("area" in JsonCodec().decodeTree(JsonCodec().encode(SchemaComputed(2, 3))).propertyNames())
+    }
+
+    @Test fun `a type that expands without end is refused as nested too deeply`() {
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsExpand::class) }
+        assertContains(e.message!!, "fixtures.Expand")
+        assertContains(e.message!!, "nested too deeply or expands without end")
+        assertContains(e.message!!, "snodra/schemas/fixtures.Expand.v1.schema.json")
+    }
+
+    @Test fun `a generated document over 64 KiB fails naming the type before connecting`() {
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaHuge::class) }
+        assertContains(e.message!!, "fixtures.Huge")
+        assertContains(e.message!!, "bytes")
+        assertContains(e.message!!, "65536")
+    }
+
+    @Test fun `a generated document nested over 100 levels fails naming the type`() {
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaDeep::class) }
+        assertContains(e.message!!, "fixtures.Deep")
+        assertContains(e.message!!, "levels deep")
+        contracts.payload(SchemaShallow::class)
     }
 }

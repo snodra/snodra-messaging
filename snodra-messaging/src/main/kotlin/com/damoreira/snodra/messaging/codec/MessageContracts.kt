@@ -4,10 +4,13 @@ import com.damoreira.snodra.messaging.InvalidContractException
 import com.damoreira.snodra.messaging.api.MessageType
 import com.damoreira.snodra.messaging.api.SubscriptionQuery
 import tools.jackson.core.JacksonException
+import tools.jackson.core.JsonParser
+import tools.jackson.core.JsonToken
 import tools.jackson.core.StreamReadFeature
-import tools.jackson.databind.DeserializationFeature
-import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import kotlin.reflect.KClass
 import kotlin.reflect.full.starProjectedType
 
@@ -35,8 +38,9 @@ internal fun overrideResource(type: String, version: Int): String = "snodra/sche
  * An override is the classpath resource `snodra/schemas/<type>.v<version>.schema.json`, read through [classLoader]:
  * `<type>` is the message type name of the payload or of the response type, and for a response type without a message
  * type name (a plain data class, `Unit`, a list) the name is `<request type>.Response` at version 1. A subscription
- * query's response is always `<request type>.Response`, at the version of its initial type. An override is
- * canonicalised and flagged; it is checked against the same limits as a generated schema.
+ * query's response is always `<request type>.Response`, at the version of its initial type. An override is flagged and
+ * sent exactly as written (the hub canonicalises it), after strict checks of its raw bytes: valid UTF-8 without a byte
+ * order mark, at most 64 KiB, one JSON object, nested at most 100 levels, no duplicate keys.
  *
  * Every failure is an [InvalidContractException] naming the type, raised when the document is asked for, before any
  * connection to the hub.
@@ -89,15 +93,28 @@ class MessageContracts(
     private fun override(type: String, version: Int): Document? {
         val resource = overrideResource(type, version)
         val bytes = classLoader.getResourceAsStream(resource)?.use { it.readBytes() } ?: return null
-        val raw = String(bytes, Charsets.UTF_8)
-        checkLimits(type, raw)
-        val canonical = try {
-            canonical(raw)
-        } catch (e: JacksonException) {
-            throw InvalidContractException("The schema override $resource for '$type' is not valid JSON: ${e.originalMessage}")
+        val text = decode(type, resource, bytes)
+        checkLimits(type, text, size = bytes.size)
+        try {
+            canonical(text)
+        } catch (e: IllegalArgumentException) {
+            throw InvalidContractException("The schema override $resource for '$type' is not valid JSON: ${e.message}")
         }
-        checkLimits(type, canonical)
-        return Document(version, canonical, true)
+        return Document(version, text, true)
+    }
+
+    private fun decode(type: String, resource: String, bytes: ByteArray): String {
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            throw InvalidContractException("The schema override $resource for '$type' starts with a byte order mark; save it as UTF-8 without one")
+        }
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (e: CharacterCodingException) {
+            throw InvalidContractException("The schema override $resource for '$type' is not valid UTF-8")
+        }
     }
 
     companion object {
@@ -106,58 +123,104 @@ class MessageContracts(
         const val MAX_SCHEMA_DEPTH = 100
 
         private val mapper: JsonMapper = JsonMapper.builder()
-            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .build()
 
-        /**
-         * The canonical form of a JSON document, the one the hub stores: every object's keys sorted by code point, no
-         * insignificant whitespace.
-         *
-         * @throws JacksonException when [json] is not one valid JSON value
-         */
-        fun canonical(json: String): String = StringBuilder().also { write(mapper.readTree(json), it) }.toString()
+        /** A number as it was written, so canonical form does not rewrite `1e2` or `1.50`. */
+        private class RawNumber(val text: String)
 
-        private fun write(node: JsonNode, out: StringBuilder) {
-            when {
-                node.isObject -> {
+        /**
+         * The local comparison form of a JSON document: every object's keys sorted by code point, no whitespace
+         * between tokens. Number text and string content are kept as written (`1.50`, `1e2` and `-0.0` stay), so this
+         * is not the hub's canonical form for documents whose numbers are not already in shortest form. It serves
+         * comparisons in tests and the documents the generator writes; schemas an override supplies are sent as
+         * written and never pass through it.
+         *
+         * @throws IllegalArgumentException when [json] is not exactly one valid JSON value, or repeats an object key
+         */
+        fun canonical(json: String): String {
+            try {
+                mapper.createParser(json).use { parser ->
+                    parser.nextToken() ?: throw IllegalArgumentException("the document is empty")
+                    val value = read(parser)
+                    if (parser.nextToken() != null) throw IllegalArgumentException("unexpected content after the JSON value")
+                    return StringBuilder().also { write(value, it) }.toString()
+                }
+            } catch (e: JacksonException) {
+                throw IllegalArgumentException(e.originalMessage, e)
+            }
+        }
+
+        private fun read(parser: JsonParser): Any? = when (parser.currentToken()) {
+            JsonToken.START_OBJECT -> {
+                val map = java.util.TreeMap<String, Any?>(CODE_POINT_ORDER)
+                while (parser.nextToken() == JsonToken.PROPERTY_NAME) {
+                    val name = parser.currentName()
+                    parser.nextToken()
+                    map[name] = read(parser)
+                }
+                map
+            }
+            JsonToken.START_ARRAY -> {
+                val list = ArrayList<Any?>()
+                while (parser.nextToken() != JsonToken.END_ARRAY) {
+                    if (parser.currentToken() == null) throw IllegalArgumentException("the document ends inside an array")
+                    list += read(parser)
+                }
+                list
+            }
+            JsonToken.VALUE_STRING -> parser.string
+            JsonToken.VALUE_NUMBER_INT, JsonToken.VALUE_NUMBER_FLOAT -> RawNumber(parser.string)
+            JsonToken.VALUE_TRUE -> true
+            JsonToken.VALUE_FALSE -> false
+            JsonToken.VALUE_NULL -> null
+            else -> throw IllegalArgumentException("unexpected token ${parser.currentToken()}")
+        }
+
+        private fun write(value: Any?, out: StringBuilder) {
+            when (value) {
+                null -> out.append("null")
+                is Map<*, *> -> {
                     out.append('{')
-                    node.propertyNames().sortedWith(CODE_POINT_ORDER).forEachIndexed { index, name ->
-                        if (index > 0) out.append(',')
-                        out.append(mapper.writeValueAsString(name)).append(':')
-                        write(node.get(name), out)
+                    var first = true
+                    for ((k, v) in value) {
+                        if (!first) out.append(',')
+                        first = false
+                        out.append(mapper.writeValueAsString(k)).append(':')
+                        write(v, out)
                     }
                     out.append('}')
                 }
-                node.isArray -> {
+                is List<*> -> {
                     out.append('[')
-                    node.forEachIndexed { index, element ->
+                    value.forEachIndexed { index, element ->
                         if (index > 0) out.append(',')
                         write(element, out)
                     }
                     out.append(']')
                 }
-                node.isString -> out.append(mapper.writeValueAsString(node.stringValue()))
-                node.isIntegralNumber -> out.append(node.bigIntegerValue())
-                node.isNumber -> out.append(node.decimalValue().toString())
-                node.isBoolean -> out.append(node.booleanValue())
-                else -> out.append("null")
+                is RawNumber -> out.append(value.text)
+                is String -> out.append(mapper.writeValueAsString(value))
+                else -> out.append(value.toString())
             }
         }
 
         /**
          * Checks [schema], the document of the message type [type], against the hub's limits: a JSON object of at most
-         * 64 KiB, nested at most 100 levels (the top level is level 1).
+         * 64 KiB of UTF-8, nested at most 100 levels (the top level is level 1; only `{` and `[` outside strings count).
          *
          * @throws InvalidContractException naming [type] when a limit is broken
          */
-        fun checkLimits(type: String, schema: String) {
-            val size = schema.toByteArray(Charsets.UTF_8).size
+        fun checkLimits(type: String, schema: String) = checkLimits(type, schema, schema.toByteArray(Charsets.UTF_8).size)
+
+        internal fun checkLimits(type: String, schema: String, size: Int) {
             if (size > MAX_SCHEMA_BYTES) {
                 throw InvalidContractException(
                     "The JSON Schema of '$type' is $size bytes, over the limit of $MAX_SCHEMA_BYTES bytes (64 KiB)",
                 )
+            }
+            if (schema.firstOrNull()?.code == 0xFEFF) {
+                throw InvalidContractException("The JSON Schema of '$type' starts with a byte order mark")
             }
             if (schema.firstOrNull { !it.isWhitespace() } != '{') {
                 throw InvalidContractException("The JSON Schema of '$type' must be a JSON object")
