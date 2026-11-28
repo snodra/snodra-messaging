@@ -30,6 +30,13 @@ class UnauthenticatedException(message: String) : MessagingException(message)
 /** A message could not be encoded, decoded or validated. */
 class InvalidMessageException(message: String, cause: Throwable? = null) : MessagingException(message, cause)
 
+/**
+ * A message type's contract cannot be declared: its version is below 1, no JSON Schema can be generated for it, or its
+ * schema (generated or checked in) breaks the hub's limits (a JSON object of at most 64 KiB, nested at most 100 levels).
+ * Raised before any connection to the hub is made.
+ */
+class InvalidContractException(message: String) : MessagingException(message)
+
 /** The caller is authenticated but the handler's `@RequiresAuthentication` expression denied it (hub code PERMISSION_DENIED). */
 class AccessDeniedException(message: String) : MessagingException(message)
 
