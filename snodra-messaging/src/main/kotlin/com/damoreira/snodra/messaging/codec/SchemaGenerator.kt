@@ -53,8 +53,9 @@ import kotlin.reflect.full.primaryConstructor
  *
  * The generator refuses, with [InvalidContractException] naming the type, the dotted field path, the reason and the
  * override resource: a recursive type, a type nested too deeply or expanding without end, an abstract class, an
- * interface or a sealed type (polymorphic), a Java class outside the table, durations and date or time types other than
- * the timestamps above, a map whose keys are not strings, an enum constant the mapper writes as a non-string, and any
+ * interface or a sealed type (polymorphic), a Java class outside the table, `kotlin.Result`, `kotlin.time.Instant` (the
+ * codec writes it as an object) and every date, time, zone, offset or duration type other than the timestamps above
+ * (the platform enums `DayOfWeek` and `Month` are enums, not times), a map whose keys are not strings, an enum constant the mapper writes as a non-string, and any
  * class without a primary constructor.
  *
  * @param mapper the mapper the default codec serializes with; defaults to [JsonCodec.defaultMapper]
@@ -121,7 +122,7 @@ class SchemaGenerator(
         var target = start
         while (true) {
             val klass = target.klass ?: return target
-            if (!klass.isValue || klass in INTEGERS || isTime(klass) || !isKotlin(klass)) return target
+            if (!klass.isValue || klass in INTEGERS || klass == Result::class || isTime(klass) || !isKotlin(klass)) return target
             val constructor = klass.primaryConstructor
                 ?: unsupported(ctx, path, "has the value class ${klass.qualifiedName}, which has no primary constructor to read the wrapped value from")
             val env = klass.typeParameters.mapIndexed { index, parameter -> parameter to (target.args.getOrNull(index) ?: ANY) }.toMap()
@@ -150,11 +151,19 @@ class SchemaGenerator(
             klass == ByteArray::class -> mapOf("type" to "string", "contentEncoding" to "base64")
             klass == Any::class || JsonNode::class.java.isAssignableFrom(java) -> emptyMap()
             klass == Unit::class -> TYPE_OBJECT
-            isTime(klass) -> unsupported(
+            klass == Result::class -> unsupported(
                 ctx, path,
-                "has the time type ${klass.qualifiedName}, which has no schema in the supported subset (durations, local dates and times and zone types are refused)",
+                "has the type kotlin.Result, which is a result wrapper: the codec does not write it as a value of its own",
             )
             java.isEnum -> enumSchema(java, ctx, path)
+            klass.qualifiedName == "kotlin.time.Instant" -> unsupported(
+                ctx, path,
+                "has the type kotlin.time.Instant, which the codec writes as an object (epochSeconds, nanosecondsOfSecond), not as a timestamp string",
+            )
+            isTime(klass) -> unsupported(
+                ctx, path,
+                "has the time type ${klass.qualifiedName}, which has no schema in the supported subset (durations, local dates and times, zones and offsets are refused)",
+            )
             java.isArray -> arraySchema(ref, ctx, path, unique = false)
             java in SETS -> arraySchema(ref, ctx, path, unique = true)
             java in LISTS -> arraySchema(ref, ctx, path, unique = false)

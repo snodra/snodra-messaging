@@ -249,6 +249,27 @@ data class SchemaDeep(val chain: SchemaC40) : Command<Unit>
 @MessageType("fixtures.Shallow")
 data class SchemaShallow(val chain: SchemaC20) : Command<Unit>
 
+@MessageType("fixtures.Weekdays")
+data class SchemaWeekdays(val day: java.time.DayOfWeek) : Command<Unit>
+
+@MessageType("fixtures.Months")
+data class SchemaMonths(val month: java.time.Month) : Command<Unit>
+
+@MessageType("fixtures.KotlinInstant")
+data class SchemaHoldsKotlinInstant(val at: kotlin.time.Instant) : Command<Unit>
+
+@MessageType("fixtures.Zoned")
+data class SchemaZoned(val a: java.time.OffsetDateTime, val b: java.time.ZonedDateTime, val c: Instant) : Command<Unit>
+
+@MessageType("fixtures.Offset")
+data class SchemaHoldsZoneId(val zone: java.time.ZoneId) : Command<Unit>
+
+@MessageType("fixtures.HoldsResult")
+data class SchemaHoldsResult(val outcome: Result<String>) : Command<Unit>
+
+@MessageType("fixtures.NullableWatch")
+data class SchemaNullableWatch(val account: Int) : SubscriptionQuery<SchemaVersionedRow?, SchemaChange?>
+
 class SchemaGeneratorTest {
     private val resolver = MessageTypeResolver("svc")
     private val generator = SchemaGenerator(resolver)
@@ -666,5 +687,60 @@ class SchemaGeneratorTest {
         assertContains(e.message!!, "fixtures.Deep")
         assertContains(e.message!!, "levels deep")
         contracts.payload(SchemaShallow::class)
+    }
+
+    @Test fun `a platform enum such as day of week is an enum`() {
+        assertContains(
+            contracts.payload(SchemaWeekdays::class).schema,
+            """"day":{"enum":["MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY","SUNDAY"],"type":"string"}""",
+        )
+    }
+
+    @Test fun `a platform enum the codec writes as a number is refused naming the constant`() {
+        assertEquals("1", String(JsonCodec().mapper.writeValueAsBytes(java.time.Month.JANUARY)))
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaMonths::class) }
+        assertContains(e.message!!, "field 'month'")
+        assertContains(e.message!!, "JANUARY")
+        assertContains(e.message!!, "not as a string")
+    }
+
+    @Test fun `every timestamp type is date-time`() {
+        val schema = contracts.payload(SchemaZoned::class).schema
+        for (field in listOf("a", "b", "c")) assertContains(schema, """"$field":{"format":"date-time","type":"string"}""")
+    }
+
+    @Test fun `a kotlin time Instant is refused because the codec writes an object`() {
+        val written = JsonCodec().decodeTree(JsonCodec().encode(SchemaHoldsKotlinInstant(kotlin.time.Instant.fromEpochSeconds(1_700_000_000))))
+        assertTrue(written.get("at").isObject)
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsKotlinInstant::class) }
+        assertContains(e.message!!, "field 'at'")
+        assertContains(e.message!!, "kotlin.time.Instant")
+        assertContains(e.message!!, "writes as an object")
+        assertContains(e.message!!, "snodra/schemas/fixtures.KotlinInstant.v1.schema.json")
+    }
+
+    @Test fun `other zone and offset types are refused`() {
+        assertContains(assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsZoneId::class) }.message!!, "java.time.ZoneId")
+    }
+
+    @Test fun `a Result is refused as a result wrapper`() {
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsResult::class) }
+        assertContains(e.message!!, "field 'outcome'")
+        assertContains(e.message!!, "is a result wrapper")
+        assertContains(e.message!!, "snodra/schemas/fixtures.HoldsResult.v1.schema.json")
+    }
+
+    @Test fun `initial and update describe the value and are never null`() {
+        val document = contracts.response(SchemaNullableWatch::class)
+        assertEquals(
+            canon(
+                """{$schema,"title":"fixtures.NullableWatch.Response","type":"object","${'$'}defs":{""" +
+                    """"initial":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]},""" +
+                    """"update":{"type":"object","properties":{"account":{"type":"integer"},"delta":{"type":"integer"}},""" +
+                    """"required":["account","delta"]}}}""",
+            ),
+            document.schema,
+        )
+        assertEquals(4, document.version)
     }
 }

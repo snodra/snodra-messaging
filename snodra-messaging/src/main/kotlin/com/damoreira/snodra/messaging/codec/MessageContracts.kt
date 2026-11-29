@@ -50,7 +50,10 @@ class MessageContracts(
     private val generator: SchemaGenerator,
     private val classLoader: ClassLoader,
 ) {
-    /** One side of a contract: the [version], the canonical [schema], and whether it came from an override. */
+    /**
+     * One side of a contract: the [version], the [schema] as it is sent (a generated document in canonical form, or an
+     * override exactly as written), and whether it came from an [override].
+     */
     data class Document(val version: Int, val schema: String, val override: Boolean)
 
     /** The payload document of the request type [klass]: its version and schema. */
