@@ -126,7 +126,7 @@ class HubSecurityEndToEndTest {
 
     private fun startOwner(hub: GenericContainer<*>, tls: TestCertificates?): HubConnection =
         connection(hub, "orders-service", ordersToken, tls, inbound = { req -> reply(req.id, "{\"value\":7}") }).also {
-            it.register(setOf("test.Ping"), emptySet(), setOf("test.GetCount"))
+            it.registerTypes(setOf("test.Ping"), emptySet(), setOf("test.GetCount"))
             it.start()
         }
 
@@ -160,7 +160,7 @@ class HubSecurityEndToEndTest {
         val impostor = connection(hub, "orders-service", billingToken, tls).also { it.start() } // billing's token, orders' name
         assertTrue("PERMISSION_DENIED" in assertFailsWith<HubRegistrationRejectedException> { impostor.awaitRegistered(wait) }.message!!)
         val greedy = connection(hub, "orders-service", ordersToken, tls).also {
-            it.register(setOf("test.Ping", "billing.Charge"), emptySet())
+            it.registerTypes(setOf("test.Ping", "billing.Charge"), emptySet())
             it.start()
         }
         val e = assertFailsWith<HubRegistrationRejectedException> { greedy.awaitRegistered(wait) }
@@ -196,7 +196,7 @@ class HubSecurityEndToEndTest {
         val hub = hub(mode = "off")
         val owner = startOwner(hub, null)
         val stranger = connection(hub, "someone-else", "unknown-" + UUID.randomUUID(), null).also {
-            it.register(setOf("other.Thing"), emptySet()) // a type no ACL grants it
+            it.registerTypes(setOf("other.Thing"), emptySet()) // a type no ACL grants it
             it.start()
         }
         assertTrue(owner.awaitRegistered(wait) && stranger.awaitRegistered(wait), "both registered")

@@ -24,7 +24,7 @@ object HubErrors {
         details: ByteArray,
         subscription: Boolean = false,
     ): MessagingException = when (code) {
-        ErrorCode.NO_HANDLER -> NoHandlerException(type)
+        ErrorCode.NO_HANDLER -> NoHandlerException(type, message.takeIf { "; live: " in it })
         ErrorCode.TIMEOUT -> MessageTimeoutException(type)
         ErrorCode.HANDLER_DISCONNECTED -> HandlerDisconnectedException(type)
         ErrorCode.HANDLER_ERROR -> RemoteHandlerException(type, message, details)

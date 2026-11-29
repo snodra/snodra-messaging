@@ -209,7 +209,7 @@ class ScatterGatherEndToEndTest {
                 Reply.newBuilder().setRequestId(req.id).setPayload(ByteString.copyFromUtf8("{\"value\":$value}")).build()
             }
             self = conns
-            conns.register(emptySet(), emptySet(), setOf("test.GetCount"))
+            conns.registerTypes(emptySet(), emptySet(), setOf("test.GetCount"))
             conns.start()
             assertTrue(conns.awaitRegistered(wait))
             conns.instanceId

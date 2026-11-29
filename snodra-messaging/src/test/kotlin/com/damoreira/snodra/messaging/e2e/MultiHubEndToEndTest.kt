@@ -81,7 +81,7 @@ class MultiHubEndToEndTest {
         val (one, two) = startHubs()
         val started = System.nanoTime()
         val b = client(listOf(one, two), "svc-b") { req -> reply(req) }
-        b.register(setOf("t.Ping"), emptySet())
+        b.registerTypes(setOf("t.Ping"), emptySet())
         b.start()
 
         withTimeout(10_000) {
@@ -98,7 +98,7 @@ class MultiHubEndToEndTest {
     @Test fun `50 unkeyed queries spread over both hubs`() = runBlocking {
         val (one, two) = startHubs()
         val b = client(listOf(one, two), "svc-b") { req -> reply(req) }
-        b.register(setOf("t.Ping"), emptySet())
+        b.registerTypes(setOf("t.Ping"), emptySet())
         b.start()
         val a = client(listOf(one, two), "svc-a")
         a.start()
@@ -123,7 +123,7 @@ class MultiHubEndToEndTest {
     @Test fun `a hub stopped mid-traffic - the other one takes over, and the stopped one is back within 5 s`() = runBlocking {
         val (one, two) = startHubs()
         val b = client(listOf(one, two), "svc-b") { req -> delay(20); reply(req) }
-        b.register(setOf("t.Ping"), emptySet())
+        b.registerTypes(setOf("t.Ping"), emptySet())
         b.start()
         val a = client(listOf(one, two), "svc-a")
         a.start()
@@ -186,7 +186,7 @@ class MultiHubEndToEndTest {
     @Test fun `a stopped hub's permits move to the other one within 2 s, and nothing is revoked when it returns`() = runBlocking {
         val (one, two) = startHubs()
         val b = client(listOf(one, two), "svc-b", maxConcurrentHandlers = 8) { req -> reply(req) }
-        b.register(setOf("t.Ping"), emptySet())
+        b.registerTypes(setOf("t.Ping"), emptySet())
         b.start()
         // max 8 over N = 2 hubs: ceil(8 / 2) = 4 initial permits on each.
         withTimeout(15_000) { while (listOf(one, two).any { permitsAvailable(it, "svc-b", b.instanceId) != 4 }) delay(50) }
@@ -229,7 +229,7 @@ class MultiHubEndToEndTest {
             inbound = { req -> reply(req) },
             scope = scope,
         ).also { clients += it }
-        b.register(setOf("t.Ping"), emptySet())
+        b.registerTypes(setOf("t.Ping"), emptySet())
         b.start()
         val a = client(listOf(hub), "svc-a")
         a.start()

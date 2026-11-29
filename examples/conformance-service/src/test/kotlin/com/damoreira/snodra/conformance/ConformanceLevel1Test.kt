@@ -30,7 +30,7 @@ class ConformanceLevel1Test {
         )
         assumeTrue(SnodraContainers.hubImageAvailable(), "the hub image ${System.getenv("SNODRA_SERVER_IMAGE") ?: "snodra-server:dev"} is not available locally")
         val jar = File(System.getProperty("conformance.jar"))
-        val hub1 = SnodraContainers.hub(emptyMap()).also { it.start() }
+        val hub1 = SnodraContainers.hub(HUB_ENV).also { it.start() }
         val wrong = mutableListOf<String>()
         try {
             val a = "127.0.0.1:${hub1.getMappedPort(7000)}"
@@ -38,7 +38,7 @@ class ConformanceLevel1Test {
             val report = run(runner!!, jar, listOf(a), only = null)
             wrong += expect(report)
             // Two hubs: L1-HUBS with its part on two real hubs.
-            val hub2 = SnodraContainers.hub(emptyMap()).also { it.start() }
+            val hub2 = SnodraContainers.hub(HUB_ENV).also { it.start() }
             try {
                 val two = run(runner, jar, listOf(a, "127.0.0.1:${hub2.getMappedPort(7000)}"), only = "L1-HUBS")
                 val hubs = two.path("checks").firstOrNull { it.path("id").asString() == "L1-HUBS" }
@@ -91,6 +91,14 @@ class ConformanceLevel1Test {
     }
 
     private companion object {
+        /**
+         * The hubs run with the schema catalogue off until the runner declares contracts: the runner's own peer registers the types it
+         * serves (`conformance.runner.Probe`, ...) without any, which a catalogue-on hub refuses, and that fails checks that say nothing about
+         * this library. The service under test declares its contracts either way (see `CatalogueEndToEndTest` for the catalogue-on hub).
+         */
+        // TODO(until the runner declares contracts): remove the override.
+        val HUB_ENV = mapOf("SNODRA_SERVER_CATALOG" to "off")
+
         /** A cold JVM and Spring Boot start in a few seconds; the runner's default (30 s) is kept with a margin. */
         const val STARTUP_TIMEOUT_S = 60
 

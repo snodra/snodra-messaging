@@ -188,7 +188,7 @@ class HubMutualTlsEndToEndTest {
 
     private fun startOwner(hub: GenericContainer<*>, certificate: HubClientCertificate): HubConnection =
         connection(hub, "orders-service", certificate, inbound = { req -> reply(req.id, "{\"value\":7}") }).also {
-            it.register(setOf("test.Ping"), emptySet(), setOf("test.GetCount"))
+            it.registerTypes(setOf("test.Ping"), emptySet(), setOf("test.GetCount"))
             it.start()
         }
 
@@ -304,7 +304,7 @@ class HubMutualTlsEndToEndTest {
         val ordersFiles = files("orders-service")
         val certificate = certificate(ordersFiles, "orders-service")
         val owner = multi(listOf(one, two), "orders-service", certificate) { req -> reply(req.id, "{\"value\":7}") }
-        owner.register(setOf("test.Ping"), emptySet(), setOf("test.GetCount"))
+        owner.registerTypes(setOf("test.Ping"), emptySet(), setOf("test.GetCount"))
         owner.start()
         val billingCertificate = certificate(files("billing-service"), "billing-service")
         val sender = multi(listOf(one, two), "billing-service", billingCertificate)

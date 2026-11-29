@@ -29,6 +29,8 @@ nothing it does not: the buses, the handlers, the stores and the tests.
 - **Event processors** that are idempotent by construction: processed-event markers in the same store.
 - **Sagas** with associations, deadlines and a relay that retries commands.
 - **Stores are add-ons**: Kafka or RabbitMQ Streams for events, MongoDB or SQL (PostgreSQL, MySQL) for state.
+- **Versioned contracts** in Snodra Server's schema catalogue: `@MessageType(version = n)`, a JSON Schema generated for every handled type and consumed event
+  (or a checked-in one), and the version headers on every request and event. Needs server 0.8.0 or later.
 - **Testing kits** for event stores, message stores and handlers, with Testcontainers.
 
 ## Install

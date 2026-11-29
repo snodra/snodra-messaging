@@ -126,7 +126,7 @@ class HubJwtEndToEndTest {
 
     private fun startOwner(hub: GenericContainer<*>): HubConnection =
         connection(hub, "orders-service", inbound = { req -> reply(req.id, "{\"value\":7}") }).also {
-            it.register(setOf("test.Ping"), emptySet(), setOf("test.GetCount"))
+            it.registerTypes(setOf("test.Ping"), emptySet(), setOf("test.GetCount"))
             it.start()
         }
 

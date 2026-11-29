@@ -3,8 +3,13 @@ package com.damoreira.snodra.messaging
 /** Root of all exceptions raised by snodra-messaging. */
 sealed class MessagingException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
-/** The hub has no connected handler for the message type (hub error code NO_HANDLER). */
-class NoHandlerException(val type: String) : MessagingException("No handler registered for '$type'")
+/**
+ * The hub has no connected handler for the message type (hub error code NO_HANDLER). [detail] is the hub's own text when it says more than
+ * that: with the schema catalogue on, a request for a version nobody serves is answered with the versions that are live
+ * (`no handler for orders.PlaceOrder (payload 1, response 1); live: (payload 2, response 2)`), and the message then carries it.
+ */
+class NoHandlerException(val type: String, val detail: String? = null) :
+    MessagingException("No handler registered for '$type'" + (detail?.let { ": $it" } ?: ""))
 
 /** The reply did not arrive within the configured timeout (hub error code TIMEOUT). */
 class MessageTimeoutException(val type: String) : MessagingException("Timed out waiting for reply to '$type'")

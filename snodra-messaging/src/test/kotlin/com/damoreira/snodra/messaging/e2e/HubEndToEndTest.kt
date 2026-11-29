@@ -91,7 +91,7 @@ class HubEndToEndTest {
     @Test fun `the hub acknowledges the registration with its configured values`() = runBlocking {
         val hub = start(newHub(mapOf("SNODRA_SERVER_ID" to "e2e-hub", "SNODRA_SERVER_TIMEOUT_OVERRIDES" to "t.Slow=8000,t.Quick=300")))
         val conn = connection(hub, "a", "svc-a")
-        conn.register(setOf("t.Ping"), emptySet())
+        conn.registerTypes(setOf("t.Ping"), emptySet())
         conn.start()
         assertTrue(conn.awaitRegistered(wait))
 
@@ -118,7 +118,7 @@ class HubEndToEndTest {
             delay(if (req.type == "t.Slow") 6_000 else 2_000) // Slow: beyond the 5 s default, within its 8 s override
             payloadReply(req.id, "{}")
         }
-        handler.register(setOf("t.Slow", "t.Quick"), emptySet())
+        handler.registerTypes(setOf("t.Slow", "t.Quick"), emptySet())
         handler.start()
         val sender = connection(hub, "a", "svc-a")
         sender.start()
@@ -138,7 +138,7 @@ class HubEndToEndTest {
         val hub = start(newHub())
         val received = CompletableDeferred<Unit>()
         val handler = connection(hub, "b", "svc-b") { received.complete(Unit); awaitCancellation() }
-        handler.register(setOf("t.Ping"), emptySet())
+        handler.registerTypes(setOf("t.Ping"), emptySet())
         handler.start()
         val sender = connection(hub, "a", "svc-a", defaults.copy(requestTimeout = Duration.ofSeconds(30)))
         sender.start()
@@ -165,7 +165,7 @@ class HubEndToEndTest {
         }
         val hub = start(container)
         val conn = connection(hub, "a", "svc-a")
-        conn.register(setOf("t.Ping"), emptySet())
+        conn.registerTypes(setOf("t.Ping"), emptySet())
         conn.start()
         assertTrue(conn.awaitRegistered(wait))
 
@@ -184,7 +184,7 @@ class HubEndToEndTest {
     @Test fun `a slow handler with one permit gives latency, not timeouts`() = runBlocking {
         val hub = start(newHub())
         val handler = connection(hub, "b", "svc-b", maxConcurrentHandlers = 1) { req -> delay(300); payloadReply(req.id, "{}") }
-        handler.register(setOf("t.Slow"), emptySet())
+        handler.registerTypes(setOf("t.Slow"), emptySet())
         handler.start()
         val sender = connection(hub, "a", "svc-a")
         sender.start()
@@ -219,7 +219,7 @@ class HubEndToEndTest {
             release.await()
             payloadReply(req.id, PONG)
         }
-        handler.register(setOf("t.Block", "test.Ping"), emptySet())
+        handler.registerTypes(setOf("t.Block", "test.Ping"), emptySet())
         handler.start()
         val sender = connection(hub, "a", "svc-a")
         sender.start()
@@ -250,7 +250,7 @@ class HubEndToEndTest {
             if (req.payload.toStringUtf8().contains("slow")) { delay(1_500); payloadReply(req.id, PONG) }
             else errorReply(req.id, "boom")
         }
-        handler.register(setOf("test.Ping"), emptySet())
+        handler.registerTypes(setOf("test.Ping"), emptySet())
         handler.start()
         val sender = connection(hub, "a", "svc-a")
         sender.start()
@@ -273,7 +273,7 @@ class HubEndToEndTest {
             release.await()
             payloadReply(req.id, "{}")
         }
-        handler.register(setOf("t.Work"), emptySet())
+        handler.registerTypes(setOf("t.Work"), emptySet())
         handler.start()
         val sender = connection(hub, "a", "svc-a")
         sender.start()

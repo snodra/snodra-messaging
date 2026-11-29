@@ -53,4 +53,15 @@ class HubErrorsTest {
         assertEquals("ERROR_CODE_UNSPECIFIED", assertIs<RemoteHandlerException>(other).code)
         assertEquals("HANDLER_ERROR", assertIs<RemoteHandlerException>(HubErrors.toException("c.R", ErrorCode.HANDLER_ERROR, "x", ByteArray(0))).code)
     }
+
+    @Test fun `NO_HANDLER carries the hub's text about the live versions, and only that`() {
+        val plain = assertIs<com.damoreira.snodra.messaging.NoHandlerException>(HubErrors.toException("c.R", ErrorCode.NO_HANDLER, "no handler registered for type c.R", ByteArray(0)))
+        assertEquals("No handler registered for 'c.R'", plain.message)
+        assertEquals(null, plain.detail)
+        val text = "no handler for c.R (payload 1, response 1); live: (payload 2, response 2)"
+        val versions = assertIs<com.damoreira.snodra.messaging.NoHandlerException>(HubErrors.toException("c.R", ErrorCode.NO_HANDLER, text, ByteArray(0)))
+        assertEquals("c.R", versions.type)
+        assertEquals(text, versions.detail)
+        assertEquals("No handler registered for 'c.R': $text", versions.message)
+    }
 }

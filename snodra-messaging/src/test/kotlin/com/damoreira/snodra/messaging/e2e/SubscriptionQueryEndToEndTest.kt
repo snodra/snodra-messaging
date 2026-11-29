@@ -1,5 +1,8 @@
 package com.damoreira.snodra.messaging.e2e
 
+import com.damoreira.snodra.messaging.codec.MessageContracts
+import com.damoreira.snodra.messaging.codec.SchemaGenerator
+import com.damoreira.snodra.messaging.hub.contractsOf
 import com.github.dockerjava.api.model.ExposedPort
 import com.github.dockerjava.api.model.Ports
 import com.damoreira.snodra.server.v1.Error
@@ -275,7 +278,8 @@ class SubscriptionQueryEndToEndTest {
         val dispatcher = InboundRequestDispatcher(HandlerInvoker(registry, codec), ForwardedIdentityResolver(null), codec)
         val subscriptions = SubscriptionRegistry()
         val conns = connections(hubs, service, dispatcher, subscriptions)
-        conns.register(emptySet(), registry.exclusiveQueryTypes(), registry.sharedQueryTypes(), registry.subscriptionQueryTypes())
+        val (messages, events) = contractsOf(registry, emptyList(), MessageContracts(resolver, SchemaGenerator(resolver), javaClass.classLoader))
+        conns.register(emptySet(), registry.exclusiveQueryTypes(), registry.sharedQueryTypes(), registry.subscriptionQueryTypes(), messages, events)
         conns.start()
         assertTrue(conns.awaitRegistered(wait))
         return Owner(conns, subscriptions, HubQueryUpdateEmitter(subscriptions, codec, resolver))

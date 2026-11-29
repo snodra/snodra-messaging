@@ -68,7 +68,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: the server image the end-to-end tests need
         env:
-          SERVER_VERSION: ${{ vars.SNODRA_SERVER_VERSION || '0.6.0' }}
+          SERVER_VERSION: ${{ vars.SNODRA_SERVER_VERSION || '0.8.0' }}
         run: |
           docker pull "snodra/snodra-server:$SERVER_VERSION"
           docker tag "snodra/snodra-server:$SERVER_VERSION" snodra-server:dev
@@ -93,7 +93,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: the server image the end-to-end tests need
         env:
-          SERVER_VERSION: ${{ vars.SNODRA_SERVER_VERSION || '0.6.0' }}
+          SERVER_VERSION: ${{ vars.SNODRA_SERVER_VERSION || '0.8.0' }}
         run: |
           docker pull "snodra/snodra-server:$SERVER_VERSION"
           docker tag "snodra/snodra-server:$SERVER_VERSION" snodra-server:dev
