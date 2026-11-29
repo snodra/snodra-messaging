@@ -36,8 +36,8 @@ class InMemoryEvents(
     private val clock: Clock = Clock.systemUTC(),
 ) {
     /**
-     * Publishes [event] to the service's events source as service [from] would (the seven headers, a fresh `id`, [headers] on
-     * top), with [key] as its order key; returns its id.
+     * Publishes [event] to the service's events source as service [from] would (the seven headers and the event type's
+     * `snodra-schema-version`, a fresh `id`, [headers] on top: one of them replaces a default, so a test can publish another version), with [key] as its order key; returns its id.
      */
     fun publish(event: Event, key: String? = null, headers: Map<String, String> = emptyMap(), from: String = "test"): String {
         val id = UUID.randomUUID().toString()
@@ -51,6 +51,7 @@ class InMemoryEvents(
             EventHeaders.SOURCE to from,
             EventHeaders.USER_ID to "",
             EventHeaders.TRACEPARENT to "00-$trace-${trace.take(16)}-01",
+            EventHeaders.SCHEMA_VERSION to typeResolver.versionOf(event::class).toString(),
         )
         all += headers
         runBlocking { events.publish(OutgoingEvent(source, id, type, key, all, codec.encode(event))) }

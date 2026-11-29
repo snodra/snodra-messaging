@@ -27,6 +27,7 @@ import com.damoreira.snodra.messaging.api.StreamingQuery
 import com.damoreira.snodra.messaging.api.SubscriptionQuery
 import com.damoreira.snodra.messaging.codec.JsonCodec
 import com.damoreira.snodra.messaging.codec.MessageTypeResolver
+import com.damoreira.snodra.messaging.codec.RequestVersions
 import com.damoreira.snodra.messaging.codec.ResponseTypes
 import com.damoreira.snodra.messaging.handler.HandlerInvoker
 import com.damoreira.snodra.messaging.handler.HandlerRegistry
@@ -164,11 +165,11 @@ class HubBus(
      * caller**: no bearer token and no identity, whoever is signed in on the thread (a saga's triggering event is not a
      * caller). The reply is not decoded; a failure is returned classified, see [com.damoreira.snodra.messaging.saga.RawFailures], except that the hub's `NO_HANDLER` is transient here.
      */
-    override suspend fun sendRaw(type: String, payload: ByteArray, options: SendOptions): RawOutcome {
-        if (handledHere(type)) return localRaw.sendRaw(type, payload, options)
+    override suspend fun sendRaw(type: String, payload: ByteArray, options: SendOptions, versions: RequestVersions): RawOutcome {
+        if (handledHere(type)) return localRaw.sendRaw(type, payload, options, versions)
         return try {
             timed(MessageKind.COMMAND, type) {
-                val template = rawTemplate(type, payload, options)
+                val template = rawTemplate(type, payload, options, versions)
                 withRetry(type, MessageKind.COMMAND, options.timeout, options.retry, retryIf = { true }) { timeout ->
                     attemptReply(template, timeout)
                 }
@@ -198,9 +199,10 @@ class HubBus(
         return maxOf(sendTimeout, connection.callBound(type, timeoutMs).plus(RawCommandSender.HUB_CALL_GUARD))
     }
 
-    /** The request of [sendRaw]: correlation id and trace context, [SendOptions.headers], never the caller's token. */
-    private suspend fun rawTemplate(type: String, payload: ByteArray, options: SendOptions): Request {
+    /** The request of [sendRaw]: correlation id and trace context, the [versions] headers, [SendOptions.headers], never the caller's token. */
+    private suspend fun rawTemplate(type: String, payload: ByteArray, options: SendOptions, versions: RequestVersions): Request {
         val headers = options.headers.toMutableMap()
+        headers += versions.headers()
         headers["correlationId"] = CorrelationContext.resolve(currentCoroutineContext())
         traceHeaders.inject(headers, currentCoroutineContext())
         return Request.newBuilder()
@@ -455,7 +457,7 @@ class HubBus(
             val correlationId = CorrelationContext.resolve(currentCoroutineContext())
             // The caller the hub path would carry: none with forward-jwt off (see invokeLocally).
             val token = if (forwardJwt) CallerContext.currentBearerToken() else null
-            return invokeLocally(type, kind, message::class, codec.encode(message), correlationId, token, options.headers)
+            return invokeLocally(type, kind, message::class, codec.encode(message), correlationId, token, options.headers + typeResolver.requestVersionsOf(message::class).headers())
         }
         val messageKind = if (kind == RequestKind.COMMAND) MessageKind.COMMAND else MessageKind.QUERY
         return timed(messageKind, type) {
@@ -494,9 +496,10 @@ class HubBus(
 
     /**
      * The hub request for [message] without id and timeout: payload, correlation id, [caller] headers (bearer token and
-     * trace, see [callerHeaders]), priority, and the caller's [extra] headers ([SendOptions.headers]; the library's own
-     * headers win, though `SendOptions` already refuses those names). The correlation id comes from the coroutine
-     * context, so it is resolved here.
+     * trace, see [callerHeaders]), priority, the caller's [extra] headers ([SendOptions.headers]; the library's own
+     * headers win, though `SendOptions` already refuses those names) and the two schema version headers of the message class
+     * (its own version and the version of the response it expects), always explicit. The correlation id comes from the
+     * coroutine context, so it is resolved here.
      */
     private suspend fun template(
         message: Any,
@@ -510,6 +513,7 @@ class HubBus(
         val payload = codec.encode(message)
         val correlationId = CorrelationContext.resolve(currentCoroutineContext())
         val headers = extra.toMutableMap()
+        headers += typeResolver.requestVersionsOf(message::class).headers()
         headers["correlationId"] = correlationId
         headers += caller
         return Request.newBuilder()

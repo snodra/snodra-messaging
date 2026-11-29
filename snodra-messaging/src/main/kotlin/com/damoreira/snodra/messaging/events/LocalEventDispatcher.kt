@@ -1,6 +1,8 @@
 package com.damoreira.snodra.messaging.events
 
+import com.damoreira.snodra.messaging.InvalidMessageException
 import com.damoreira.snodra.messaging.MessageContext
+import com.damoreira.snodra.messaging.codec.SchemaVersionHeaders
 import com.damoreira.snodra.messaging.handler.HandlerInvoker
 import com.damoreira.snodra.messaging.handler.HandlerRegistry
 import com.damoreira.snodra.messaging.handler.Processors
@@ -31,6 +33,10 @@ import java.time.Instant
  * thrown, so the caller redelivers, parks or skips the record by its own rules; a redelivery applies nothing twice because
  * the markers decide. Both stages finish before the caller acknowledges the record.
  *
+ * **Versions.** An event names the version of its type in the `snodra-schema-version` header ([EventHeaders.SCHEMA_VERSION]; absent reads as
+ * 1). A handler or saga consumes the version of its event class: [dispatch] leaves out the stages whose version is another one (and
+ * answers [Outcome.SKIPPED] when that leaves nothing), and [registeredVersion] tells a processor's reader which records to skip.
+ *
  * Each stage-1 run of [dispatchIn] (a delivered event) is timed into [metrics], whether its handlers ran, failed
  * or found the marker; the saga stage and the other entry points are not.
  */
@@ -57,6 +63,9 @@ class LocalEventDispatcher(
 
         /** No ordinary handler, and the saga stage is interested in the type but applied the event to no saga instance. */
         UNCLAIMED,
+
+        /** The event names another version of the type than the one every interested handler and saga consumes: nothing was done and no marker written. */
+        SKIPPED,
     }
 
     /** What [runStage1] did. */
@@ -68,6 +77,14 @@ class LocalEventDispatcher(
     /** Whether [processor] wants events of [type]: a stage-1 handler of it, or (only `default`) a saga type. */
     fun interested(processor: String, type: String): Boolean =
         hasStage1(processor, type) || (processor == Processors.DEFAULT && sagaStage.interested(type))
+
+    /**
+     * The version of the event type [type] that [processor] consumes: the version of its stage-1 handlers' event class, else (only
+     * `default`) the one of its sagas'. Null when the processor does not handle the type, or the saga stage does not say: any version is
+     * then taken. A record that names another version is skipped ([SchemaVersionHeaders]).
+     */
+    fun registeredVersion(processor: String, type: String): Int? =
+        registry.eventVersion(type, processor) ?: if (processor == Processors.DEFAULT) sagaStage.eventVersion(type) else null
 
     /** Whether [processor] has a stage-1 handler for [type]. */
     fun hasStage1(processor: String, type: String): Boolean = registry.eventHandlers(type, processor).isNotEmpty()
@@ -94,8 +111,14 @@ class LocalEventDispatcher(
      * ran; see the class comment.
      */
     fun dispatch(dedupeId: String, type: String, payload: ByteArray, ctx: MessageContext): Outcome {
-        val processors = processors().filter { hasStage1(it, type) }
-        return run(processors, sagaStage.interested(type), dedupeId, type, payload, ctx, wrapStage2 = false, timed = false)
+        val version = SchemaVersionHeaders.read(ctx.headers)
+            ?: throw InvalidMessageException("The ${EventHeaders.SCHEMA_VERSION} header '${ctx.headers[EventHeaders.SCHEMA_VERSION]}' of the event $dedupeId is not a version (a positive integer up to ${SchemaVersionHeaders.MAX_VERSION})")
+        val wanting = processors().filter { hasStage1(it, type) }
+        val processors = wanting.filter { (registry.eventVersion(type, it) ?: 1).toLong() == version }
+        val sagaInterested = sagaStage.interested(type)
+        val saga = sagaInterested && (sagaStage.eventVersion(type)?.toLong() ?: version) == version
+        if (processors.isEmpty() && !saga && (wanting.isNotEmpty() || sagaInterested)) return Outcome.SKIPPED
+        return run(processors, saga, dedupeId, type, payload, ctx, wrapStage2 = false, timed = false)
     }
 
     /**

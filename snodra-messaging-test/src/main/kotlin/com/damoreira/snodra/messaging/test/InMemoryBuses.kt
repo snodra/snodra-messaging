@@ -20,6 +20,8 @@ import com.damoreira.snodra.messaging.api.StreamingQuery
 import com.damoreira.snodra.messaging.api.SubscriptionQuery
 import com.damoreira.snodra.messaging.codec.JsonCodec
 import com.damoreira.snodra.messaging.codec.MessageTypeResolver
+import com.damoreira.snodra.messaging.codec.RequestVersions
+import com.damoreira.snodra.messaging.codec.SchemaVersionHeaders
 import com.damoreira.snodra.messaging.codec.ResponseTypes
 import com.damoreira.snodra.messaging.handler.HandlerInvoker
 import com.damoreira.snodra.messaging.saga.LocalRawCommandSender
@@ -46,6 +48,9 @@ import kotlin.reflect.KClass
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
+ * Like the hub bus, every request carries the schema version headers (`snodra-schema-version`, `snodra-response-schema-version`) in the
+ * handler's `MessageContext.headers`, from the message class, and a published event carries `snodra-schema-version`.
+ *
  * Local, synchronous implementation of all three buses for unit tests. Messages still go through the JSON codec
  * so serialization problems show up in tests. A scatter-gather asks the one registered query handler: one part from
  * service and instance [IN_MEMORY] (a handler error is a failed part), `NoHandlerException` without a handler. A
@@ -88,7 +93,7 @@ class InMemoryBuses(
     override suspend fun publish(event: Event, key: String?) {
         val type = resolver.typeNameOf(event::class)
         publishedEvents += PublishedEvent(type, key, event)
-        invoker.invokeEvent(type, codec.encode(event), context(type))
+        invoker.invokeEvent(type, codec.encode(event), context(type, mapOf(SchemaVersionHeaders.PAYLOAD to resolver.versionOf(event::class).toString())))
     }
 
     override suspend fun <R> send(command: Command<R>, routingKey: String?): R = send(command, SendOptions(routingKey = routingKey))
@@ -97,12 +102,12 @@ class InMemoryBuses(
     @Suppress("UNCHECKED_CAST")
     override suspend fun <R> send(command: Command<R>, options: SendOptions): R {
         val type = resolver.typeNameOf(command::class)
-        return unwrap(type, command::class, invoker.invokeCommand(type, codec.encode(command), context(type, options.headers), identity())) as R
+        return unwrap(type, command::class, invoker.invokeCommand(type, codec.encode(command), context(type, options.headers + versionsOf(command::class)), identity())) as R
     }
 
     /** The saga relay's raw path in memory: [LocalRawCommandSender] over the registered handlers, with no caller (as a saga command has none). */
-    override suspend fun sendRaw(type: String, payload: ByteArray, options: SendOptions): RawOutcome =
-        LocalRawCommandSender(invoker).sendRaw(type, payload, options)
+    override suspend fun sendRaw(type: String, payload: ByteArray, options: SendOptions, versions: RequestVersions): RawOutcome =
+        LocalRawCommandSender(invoker).sendRaw(type, payload, options, versions)
 
     override suspend fun <R> send(query: Query<R>): R = send(query, SendOptions())
 
@@ -110,7 +115,7 @@ class InMemoryBuses(
     @Suppress("UNCHECKED_CAST")
     override suspend fun <R> send(query: Query<R>, options: SendOptions): R {
         val type = resolver.typeNameOf(query::class)
-        return unwrap(type, query::class, invoker.invokeQuery(type, codec.encode(query), context(type, options.headers), identity())) as R
+        return unwrap(type, query::class, invoker.invokeQuery(type, codec.encode(query), context(type, options.headers + versionsOf(query::class)), identity())) as R
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -128,7 +133,7 @@ class InMemoryBuses(
         val type = resolver.typeNameOf(query::class)
         val elementType = ResponseTypes.responseTypeOf(query::class)
         val parts = flow {
-            val failure = invoker.invokeStream(type, codec.encode(query), context(type), identity()) { payload ->
+            val failure = invoker.invokeStream(type, codec.encode(query), context(type, versionsOf(query::class)), identity()) { payload ->
                 emit(codec.decode(payload, elementType) as R)
             }
             if (failure != null) throw HubErrors.toException(type, failure.code, failure.message, failure.details)
@@ -141,7 +146,7 @@ class InMemoryBuses(
         val type = resolver.typeNameOf(query::class)
         val payload = codec.encode(query)
         if (registry.queryHandler(type) == null) throw HubErrors.toException(type, ErrorCode.NO_HANDLER, "", ByteArray(0), subscription = true)
-        val decoded = when (val admission = invoker.admitSubscription(type, payload, context(type), identity())) {
+        val decoded = when (val admission = invoker.admitSubscription(type, payload, context(type, versionsOf(query::class)), identity())) {
             is SubscriptionAdmission.Rejected -> admission.failure.let {
                 throw HubErrors.toException(type, it.code, it.message, it.details, subscription = true)
             }
@@ -152,7 +157,7 @@ class InMemoryBuses(
         val subscription = LocalSubscription(type, decoded, channel, options.maxResults)
         subscriptions += subscription // registered before the initial request, the library's rule (see the class comment): an update emitted meanwhile is not lost
         val initial = try {
-            unwrap(type, query::class, invoker.invokeQuery(type, payload, context(type), identity(), subscriptionInitial = true)) as I
+            unwrap(type, query::class, invoker.invokeQuery(type, payload, context(type, versionsOf(query::class)), identity(), subscriptionInitial = true)) as I
         } catch (e: Throwable) {
             subscriptions -= subscription
             channel.close()
@@ -170,6 +175,9 @@ class InMemoryBuses(
         is InvocationResult.Success -> codec.decode(result.payload, ResponseTypes.responseTypeOf(messageClass))
         is InvocationResult.Failure -> throw HubErrors.toException(type, result.code, result.message, result.details)
     }
+
+    /** The two schema version headers of a request of [messageClass], as the hub bus sends them. */
+    private fun versionsOf(messageClass: KClass<*>): Map<String, String> = resolver.requestVersionsOf(messageClass).headers()
 
     private fun context(type: String, headers: Map<String, String> = emptyMap()) = MessageContext(
         messageId = UUID.randomUUID().toString(),

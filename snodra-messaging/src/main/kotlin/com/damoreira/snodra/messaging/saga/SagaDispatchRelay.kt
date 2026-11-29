@@ -5,7 +5,10 @@ import com.damoreira.snodra.messaging.RetryPolicy
 import com.damoreira.snodra.messaging.SendOptions
 import com.damoreira.snodra.messaging.codec.JsonCodec
 import com.damoreira.snodra.messaging.codec.MessageTypeResolver
+import com.damoreira.snodra.messaging.codec.RequestVersions
+import com.damoreira.snodra.messaging.codec.SchemaVersionHeaders
 import com.damoreira.snodra.messaging.events.LocalEventDispatcher
+import com.damoreira.snodra.messaging.eventstore.EventHeaders
 import com.damoreira.snodra.messaging.store.SagaDispatchStore
 import com.damoreira.snodra.messaging.tracing.CorrelationContext
 import kotlinx.coroutines.runBlocking
@@ -69,7 +72,8 @@ data class RelaySettings(
  *   INVALID, logged at error and counted, and never retried.
  * - A COMMAND entry is sent as raw bytes by wire type name ([RawCommandSender]) with `retry = RetryPolicy.NONE` (the bus's
  *   own retry, when configured, must never stack under the relay's) and the headers `idempotency-key` =
- *   `<sagaId>:<seq>` (the entry's id) and `saga-id`, the entry's routing key and the correlation id of the message that
+ *   `<sagaId>:<seq>` (the entry's id) and `saga-id`, the two schema version headers the saga recorded with the command (forwarded
+ *   unchanged, also from the store after a restart), the entry's routing key and the correlation id of the message that
  *   caused it, outside any caller identity. It is marked dispatched after the reply, so a crash in between re-sends it
  *   with the same key (an `@IdempotentHandler` adapter then runs its body once).
  * - A send that has no answer within [RelaySettings.sendTimeout] (a local adapter that hangs: a local call has no timeout of
@@ -181,6 +185,7 @@ class SagaDispatchRelay(
                     events.publishRaw(
                         entry.type, entry.routingKey, entry.payload.toByteArray(Charsets.UTF_8), entry.headers[DISPATCH_CORRELATION_HEADER] ?: entry.id,
                         entry.headers[DISPATCH_TRACEPARENT_HEADER],
+                        SchemaVersionHeaders.read(entry.headers, SchemaVersionHeaders.PAYLOAD)?.toInt() ?: 1,
                     )
                     markDispatched(entry)
                 }
@@ -208,14 +213,18 @@ class SagaDispatchRelay(
     private fun sendCommand(entry: SagaDispatchDocument): Boolean {
         val correlationId = entry.headers[DISPATCH_CORRELATION_HEADER] ?: entry.id
         val traceparent = entry.headers[DISPATCH_TRACEPARENT_HEADER]
-        val headers = entry.headers.filterKeys { it != DISPATCH_CORRELATION_HEADER && it != DISPATCH_TRACEPARENT_HEADER } +
+        val headers = entry.headers.filterKeys { it != DISPATCH_CORRELATION_HEADER && it != DISPATCH_TRACEPARENT_HEADER && it !in DISPATCH_VERSION_HEADERS } +
             mapOf("idempotency-key" to entry.id, "saga-id" to entry.sagaId)
+        val versions = RequestVersions(
+            SchemaVersionHeaders.read(entry.headers, SchemaVersionHeaders.PAYLOAD)?.toInt() ?: 1,
+            SchemaVersionHeaders.read(entry.headers, SchemaVersionHeaders.RESPONSE)?.toInt() ?: 1,
+        )
         val period = maxOf(settings.lease.toMillis() / 3, MIN_RENEW_PERIOD_MS)
         val beat = leaseRenewer().scheduleAtFixedRate({ keepLease(entry.sagaId) }, period, period, TimeUnit.MILLISECONDS)
         // On a thread of its own, so a call that never returns can be abandoned after the send timeout.
         val send = sendExecutor().submit(Callable {
             runBlocking(CorrelationContext(correlationId, traceparent)) { // sent in the trace of the event that caused it
-                commands.sendRaw(entry.type, entry.payload.toByteArray(Charsets.UTF_8), SendOptions(routingKey = entry.routingKey, retry = RetryPolicy.NONE, headers = headers))
+                commands.sendRaw(entry.type, entry.payload.toByteArray(Charsets.UTF_8), SendOptions(routingKey = entry.routingKey, retry = RetryPolicy.NONE, headers = headers), versions)
             }
         })
         // A local adapter has no other bound; through the hub the bound waits for the hub to give up first.
@@ -310,7 +319,7 @@ class SagaDispatchRelay(
         val dedupeId = "failed:${entry.id}"
         val ctx = MessageContext(
             messageId = dedupeId, type = type, correlationId = correlationId, userId = null, roles = emptySet(), authorization = null,
-            headers = mapOf("id" to dedupeId, "type" to type, "correlationId" to correlationId),
+            headers = mapOf("id" to dedupeId, "type" to type, "correlationId" to correlationId, EventHeaders.SCHEMA_VERSION to typeResolver.versionOf(SagaCommandFailed::class).toString()),
         )
         val outcome = try {
             local.dispatch(dedupeId, type, codec.encode(failed), ctx)

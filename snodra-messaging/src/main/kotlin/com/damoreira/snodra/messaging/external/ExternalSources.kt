@@ -32,7 +32,8 @@ import java.util.concurrent.ConcurrentHashMap
  * republished to the service's events. The dedupe id is `"<name>:<segment>:<position>"` (`"<name>:<partition>:<offset>"` on
  * Kafka, as always), or `"<name>:<dedupeKey>"` when the translator gives one; it keys the dispatcher's markers, so a record seen
  * twice (a redelivery, or the partner producing the same event twice under one key) is applied once. The handlers'
- * `MessageContext` has that id as `messageId` and in the `id` header, the source's name in `source`, and the record's own
+ * `MessageContext` has that id as `messageId` and in the `id` header, the source's name in `source`, the version of the event's type
+ * in `snodra-schema-version` (a handler or saga that consumes another version of the type does not get it), and the record's own
  * headers; the correlation id is the record's `correlationId` header or the dedupe id.
  *
  * Delivery is the processors': acknowledgement after the dispatch returned, at-least-once; a translator or handler exception
@@ -193,7 +194,11 @@ class ExternalSources(
         }
         val dedupeId = "$name:" + (translated.dedupeKey?.takeIf { it.isNotBlank() } ?: "${record.segment}:${record.position}")
         val type = typeResolver.typeNameOf(translated.event::class)
-        val headers = record.headers + mapOf(EventHeaders.ID to dedupeId, EventHeaders.TYPE to type, EventHeaders.SOURCE to name)
+        // The version of the type the record is translated into, whatever header the partner's record carried.
+        val headers = record.headers + mapOf(
+            EventHeaders.ID to dedupeId, EventHeaders.TYPE to type, EventHeaders.SOURCE to name,
+            EventHeaders.SCHEMA_VERSION to typeResolver.versionOf(translated.event::class).toString(),
+        )
         val ctx = MessageContext(
             messageId = dedupeId,
             type = type,

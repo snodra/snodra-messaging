@@ -19,6 +19,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 
 /**
+ * Every event carries its type's version in the `snodra-schema-version` header ([EventHeaders.SCHEMA_VERSION]), also one a saga
+ * published (the version the saga recorded with it).
+ *
  * Ordering per key is guaranteed for events published by one service instance (the per-process [seq] counter breaks
  * `createdAt` millisecond ties); across instances the outbox never promised it.
  *
@@ -42,18 +45,22 @@ class OutboxEventBus(
     override fun publishBlocking(event: Event, key: String?) = runBlocking { outbox.append(entry(event, key, null)) }
 
     /** A saga's recorded event: no caller (so an empty `userId` header) and the correlation id of the message that caused it. */
-    override fun publishRaw(type: String, key: String?, payload: ByteArray, correlationId: String, traceparent: String?) =
-        runBlocking { outbox.append(entry(type, key, payload, correlationId, userId = "", context = CorrelationContext(correlationId, traceparent))) }
+    override fun publishRaw(type: String, key: String?, payload: ByteArray, correlationId: String, traceparent: String?, schemaVersion: Int) =
+        runBlocking { outbox.append(entry(type, key, payload, correlationId, userId = "", context = CorrelationContext(correlationId, traceparent), schemaVersion = schemaVersion)) }
 
     /** The correlation id comes from [context]'s [CorrelationContext], else the MDC, else a fresh UUID. */
     private fun entry(event: Event, key: String?, context: CoroutineContext?) = entry(
         typeResolver.typeNameOf(event::class), key, codec.encode(event), CorrelationContext.resolve(context), CallerContext.currentUserId() ?: "", context,
+        typeResolver.versionOf(event::class),
     )
 
-    private fun entry(type: String, key: String?, payload: ByteArray, correlationId: String, userId: String, context: CoroutineContext? = null): OutboxEntry {
+    private fun entry(
+        type: String, key: String?, payload: ByteArray, correlationId: String, userId: String, context: CoroutineContext? = null, schemaVersion: Int = 1,
+    ): OutboxEntry {
         val headers = linkedMapOf(
             EventHeaders.CORRELATION_ID to correlationId,
             EventHeaders.USER_ID to userId,
+            EventHeaders.SCHEMA_VERSION to schemaVersion.toString(),
         )
         traceHeaders.inject(headers, context)
         return OutboxEntry(

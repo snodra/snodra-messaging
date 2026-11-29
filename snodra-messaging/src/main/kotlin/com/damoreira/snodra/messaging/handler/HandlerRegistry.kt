@@ -1,6 +1,7 @@
 package com.damoreira.snodra.messaging.handler
 
 import com.damoreira.snodra.messaging.DuplicateHandlerException
+import com.damoreira.snodra.messaging.InvalidContractException
 import com.damoreira.snodra.messaging.MessageContext
 import com.damoreira.snodra.messaging.api.StreamingQuery
 import com.damoreira.snodra.messaging.api.SubscriptionQuery
@@ -64,6 +65,20 @@ class HandlerRegistry(private val typeResolver: MessageTypeResolver) {
 
     /** The event handlers of [type] in [processor]. */
     fun eventHandlers(type: String, processor: String): List<HandlerMethod> = eventHandlers(type).filter { it.processor == processor }
+
+    /**
+     * The version of the event type [type] as [processor]'s handlers consume it: the version of the class of its first handler of
+     * the type (they all share one, which the hub catalogue enforces across processors and sagas), null without a handler. A
+     * version below 1 reads as 1 here: it is refused where the contracts are declared, not on every record.
+     */
+    fun eventVersion(type: String, processor: String): Int? =
+        eventHandlers(type, processor).firstOrNull()?.let { handler ->
+            try {
+                typeResolver.versionOf(handler.messageClass)
+            } catch (_: InvalidContractException) {
+                1
+            }
+        }
 
     /** The `@ResetHandler`s of [processor], in registration order (beans as registered, then by method name). */
     fun resetHandlers(processor: String): List<ResetHandlerMethod> = resets.filter { it.processor == processor }

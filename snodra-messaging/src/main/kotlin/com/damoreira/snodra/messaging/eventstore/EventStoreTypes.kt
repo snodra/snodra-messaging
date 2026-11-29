@@ -24,7 +24,15 @@ object EventHeaders {
     /** The W3C trace context of the message that caused the event. */
     const val TRACEPARENT = "traceparent"
 
-    /** The seven headers. */
+    /**
+     * The version of the event's type, a positive integer as decimal text (`[1-9][0-9]*`, at most 4294967295). Every event the
+     * library publishes carries it, always explicit; a consumer skips a record that names another version than the one registered
+     * for its type, reads an absent one as 1 and treats a malformed one as an invalid record. It is not one of the [ALL] seven:
+     * an event store carries it as any other header.
+     */
+    const val SCHEMA_VERSION = "snodra-schema-version"
+
+    /** The seven standard headers ([SCHEMA_VERSION] comes on top of them). */
     val ALL: List<String> = listOf(TYPE, ID, CORRELATION_ID, TIMESTAMP, SOURCE, USER_ID, TRACEPARENT)
 
     private val TIMESTAMPS: java.time.format.DateTimeFormatter =

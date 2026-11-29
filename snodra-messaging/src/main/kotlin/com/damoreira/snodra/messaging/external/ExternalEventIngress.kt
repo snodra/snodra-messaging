@@ -64,11 +64,18 @@ class ExternalEventIngress(
             userId = null,
             roles = emptySet(),
             authorization = null,
-            headers = headers + mapOf(EventHeaders.ID to dedupeId, EventHeaders.TYPE to type, EventHeaders.SOURCE to source),
+            headers = headers + mapOf(
+                EventHeaders.ID to dedupeId, EventHeaders.TYPE to type, EventHeaders.SOURCE to source,
+                EventHeaders.SCHEMA_VERSION to typeResolver.versionOf(event::class).toString(),
+            ),
         )
         val outcome = dispatcher.dispatch(dedupeId, type, codec.encode(event), ctx)
         if (outcome == LocalEventDispatcher.Outcome.NO_INTEREST) {
             log.warn("Webhook event {} of type {} from {} has no handler or saga in this service", dedupeKey, type, source)
+            return Result.ACCEPTED
+        }
+        if (outcome == LocalEventDispatcher.Outcome.SKIPPED) {
+            log.warn("Webhook event {} of type {} from {} is another version of the type than this service's handlers and sagas consume: skipped", dedupeKey, type, source)
             return Result.ACCEPTED
         }
         // False: a simultaneous delivery finished first; the dispatch above skipped everything by its markers.

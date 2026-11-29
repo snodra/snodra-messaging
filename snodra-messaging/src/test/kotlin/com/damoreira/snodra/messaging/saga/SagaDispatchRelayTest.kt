@@ -20,6 +20,7 @@ import com.damoreira.snodra.messaging.api.Event
 import com.damoreira.snodra.messaging.api.MessageType
 import com.damoreira.snodra.messaging.codec.JsonCodec
 import com.damoreira.snodra.messaging.codec.MessageTypeResolver
+import com.damoreira.snodra.messaging.codec.RequestVersions
 import com.damoreira.snodra.messaging.external.RetryableExternalException
 import com.damoreira.snodra.messaging.handler.CommandHandler
 import com.damoreira.snodra.messaging.handler.HandlerInvoker
@@ -57,11 +58,14 @@ data class RlStart(val orderId: String) : Event
 @MessageType("rl.StartAndEnd")
 data class RlStartAndEnd(val orderId: String) : Event
 
-@MessageType("rl.Announced")
+@MessageType("rl.Announced", version = 4)
 data class RlAnnounced(val orderId: String) : Event
 
-@MessageType("rl.Charge")
-data class RlCharge(val ref: String) : Command<Unit>
+@MessageType("rl.Charge", version = 3)
+data class RlCharge(val ref: String) : Command<RlReceipt>
+
+@MessageType("rl.Receipt", version = 6)
+data class RlReceipt(val ref: String)
 
 @MessageType("rl.Secured")
 data class RlSecured(val ref: String) : Command<Unit>
@@ -77,7 +81,7 @@ class RlAdapter {
     val charged = CopyOnWriteArrayList<Pair<String, MessageContext>>()
     val busyCalls = CopyOnWriteArrayList<String>()
 
-    @CommandHandler fun handle(c: RlCharge, ctx: MessageContext) { charged += c.ref to ctx }
+    @CommandHandler fun handle(c: RlCharge, ctx: MessageContext): RlReceipt { charged += c.ref to ctx; return RlReceipt(c.ref) }
 
     @RequiresAuthentication @CommandHandler fun handle(c: RlSecured) = Unit
 
@@ -191,7 +195,7 @@ class RlDeafSaga {
 private class ScriptedSender : RawCommandSender {
     class Call(
         val type: String, val payload: String, val headers: Map<String, String>, val correlationId: String?, val retry: RetryPolicy? = null,
-        val traceparent: String? = null,
+        val traceparent: String? = null, val versions: RequestVersions = RequestVersions.DEFAULT,
     )
 
     val calls = CopyOnWriteArrayList<Call>()
@@ -201,10 +205,10 @@ private class ScriptedSender : RawCommandSender {
 
     override fun sendTimeoutFor(type: String, sendTimeout: Duration): Duration = timeoutFor?.invoke(type) ?: sendTimeout
 
-    override suspend fun sendRaw(type: String, payload: ByteArray, options: SendOptions): RawOutcome {
+    override suspend fun sendRaw(type: String, payload: ByteArray, options: SendOptions, versions: RequestVersions): RawOutcome {
         val call = Call(
             type, String(payload, Charsets.UTF_8), options.headers, currentCoroutineContext()[CorrelationContext]?.correlationId, options.retry,
-            CorrelationContext.currentTraceparent(currentCoroutineContext()),
+            CorrelationContext.currentTraceparent(currentCoroutineContext()), versions,
         )
         calls += call
         return script(call)
@@ -556,6 +560,53 @@ class SagaDispatchRelayTest {
         assertEquals("${saga.id}:${entries(saga.id).single().seq}", call.headers["idempotency-key"])
         assertEquals(saga.id, call.headers["saga-id"])
         assertEquals("corr-cause", call.correlationId)
+    }
+
+    @Test
+    fun `a saga command carries the versions through the relay, recorded with the dispatch and read back from the store`() {
+        deliver(RlStart("o1"), "e-1")
+        val saga = sagaOf("o1")
+        val recorded = entries(saga.id).single()
+        assertEquals("3", recorded.headers["snodra-schema-version"], "recorded with the command")
+        assertEquals("6", recorded.headers["snodra-response-schema-version"], "the version of the reply type")
+
+        relay().pollOnce() // a relay that never saw the saga handler: all it has is the stored entry
+
+        val call = sender.calls.single()
+        assertEquals(RequestVersions(3, 6), call.versions)
+        assertTrue(call.headers.keys.none { it.startsWith("snodra-") }, "never through the reserved SendOptions headers: ${call.headers}")
+    }
+
+    @Test
+    fun `an entry stored before the versions were recorded is sent as version 1`() {
+        record("s1", 1000)
+        relay().pollOnce()
+        assertEquals(RequestVersions.DEFAULT, sender.calls.single().versions)
+    }
+
+    @Test
+    fun `the versions of a saga command reach the handler's MessageContext, on the local path too`() {
+        deliver(RlStart("o1"), "e-1")
+        relay(commands = LocalRawCommandSender(HandlerInvoker(registry, codec))).pollOnce()
+        val headers = adapter.charged.single().second.headers
+        assertEquals("3", headers["snodra-schema-version"])
+        assertEquals("6", headers["snodra-response-schema-version"])
+    }
+
+    @Test
+    fun `an event a saga publishes carries snodra-schema-version of its type, recorded with it`() {
+        deliver(RlStartAndEnd("o9"), "e-9")
+        val published = entries(sagaOf("o9").id).single { it.kind == DispatchKind.EVENT }
+        assertEquals("4", published.headers["snodra-schema-version"])
+        relay().pollOnce()
+        assertEquals("4", memory.outboxEntries().single().headers["snodra-schema-version"])
+    }
+
+    @Test
+    fun `an event entry stored without a version is published as version 1`() {
+        record("s1", 1000, type = "rl.Announced", payload = """{"orderId":"o1"}""", kind = DispatchKind.EVENT)
+        relay().pollOnce()
+        assertEquals("1", memory.outboxEntries().single().headers["snodra-schema-version"])
     }
 
     @Test

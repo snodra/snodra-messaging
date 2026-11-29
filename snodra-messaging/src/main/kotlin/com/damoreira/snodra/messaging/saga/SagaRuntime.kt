@@ -64,6 +64,17 @@ class SagaRuntime(
         sagaTypes.flatMap { sagaType -> sagaType.eventHandlers[type].orEmpty().map { SagaEventClass(sagaType.name, it.function.name, it.eventClass) } }
     }
 
+    private val eventVersions: Map<String, Int> by lazy {
+        eventClasses().mapNotNull { (type, classes) ->
+            classes.firstOrNull()?.let { first ->
+                // A version below 1 is refused where the contracts are declared; here it reads as 1.
+                type to (try { typeResolver.versionOf(first.klass) } catch (_: com.damoreira.snodra.messaging.InvalidContractException) { 1 })
+            }
+        }.toMap()
+    }
+
+    override fun eventVersion(type: String): Int? = eventVersions[type]
+
     override fun process(type: String, payload: ByteArray, ctx: MessageContext): Boolean {
         var applied = false
         for (sagaType in byEvent[type].orEmpty()) {

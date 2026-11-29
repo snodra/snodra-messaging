@@ -13,6 +13,7 @@ import com.damoreira.snodra.messaging.NoHandlerException
 import com.damoreira.snodra.messaging.RemoteHandlerException
 import com.damoreira.snodra.messaging.SendOptions
 import com.damoreira.snodra.messaging.UnauthenticatedException
+import com.damoreira.snodra.messaging.codec.RequestVersions
 import com.damoreira.snodra.messaging.external.ExternalFailureMarkers
 import com.damoreira.snodra.messaging.handler.HandlerInvoker
 import com.damoreira.snodra.messaging.handler.InvocationResult
@@ -31,7 +32,17 @@ import java.util.UUID
  * The correlation id comes from the calling coroutine's `CorrelationContext`.
  */
 interface RawCommandSender {
-    suspend fun sendRaw(type: String, payload: ByteArray, options: SendOptions = SendOptions()): RawOutcome
+    /**
+     * Sends the command of wire [type] with [options]. [versions] are the two schema version headers the saga recorded with the
+     * command ([RequestVersions]); they go on the request unchanged, also on the local path, and are never given through
+     * [SendOptions.headers], whose names are reserved.
+     */
+    suspend fun sendRaw(
+        type: String,
+        payload: ByteArray,
+        options: SendOptions = SendOptions(),
+        versions: RequestVersions = RequestVersions.DEFAULT,
+    ): RawOutcome
 
     /**
      * How long the relay waits for [sendRaw] of [type] before it abandons the call and sends it again later with the same
@@ -91,7 +102,7 @@ object RawFailures {
  * does (an unknown type is `NO_HANDLER`), and what [com.damoreira.snodra.messaging.hub.HubBus] does for a local handler.
  */
 class LocalRawCommandSender(private val invoker: HandlerInvoker) : RawCommandSender {
-    override suspend fun sendRaw(type: String, payload: ByteArray, options: SendOptions): RawOutcome {
+    override suspend fun sendRaw(type: String, payload: ByteArray, options: SendOptions, versions: RequestVersions): RawOutcome {
         val correlationId = CorrelationContext.resolve(currentCoroutineContext())
         val ctx = MessageContext(
             messageId = UUID.randomUUID().toString(),
@@ -100,7 +111,7 @@ class LocalRawCommandSender(private val invoker: HandlerInvoker) : RawCommandSen
             userId = null,
             roles = emptySet(),
             authorization = null,
-            headers = options.headers + ("correlationId" to correlationId),
+            headers = options.headers + versions.headers() + ("correlationId" to correlationId),
         )
         // The caller's coroutine and thread, so nothing of a thread-bound transaction is lost; no identity on purpose.
         // The caller's trace too (a saga's command keeps the trace of its cause).

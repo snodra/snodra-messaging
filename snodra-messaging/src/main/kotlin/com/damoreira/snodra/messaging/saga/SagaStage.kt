@@ -25,6 +25,12 @@ interface SagaStage {
      */
     fun eventClasses(): Map<String, List<SagaEventClass>> = emptyMap()
 
+    /**
+     * The version of the event type [type] as the sagas consume it (the version of the class of their handlers, which share one):
+     * a record that names another version is skipped. Null when the stage does not say: it then takes every version.
+     */
+    fun eventVersion(type: String): Int? = null
+
     companion object {
         /** No sagas: not interested in anything. */
         val NONE: SagaStage = object : SagaStage {

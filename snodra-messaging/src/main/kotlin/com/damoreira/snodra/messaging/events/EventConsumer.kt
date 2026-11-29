@@ -6,6 +6,7 @@ import com.damoreira.snodra.server.v1.SegmentStatus
 import com.damoreira.snodra.messaging.InvalidMessageException
 import com.damoreira.snodra.messaging.MessageContext
 import com.damoreira.snodra.messaging.codec.JsonCodec
+import com.damoreira.snodra.messaging.codec.SchemaVersionHeaders
 import com.damoreira.snodra.messaging.deadletter.DeadLetterError
 import com.damoreira.snodra.messaging.deadletter.DeadLetterMode
 import com.damoreira.snodra.messaging.deadletter.DeadLetterReason
@@ -52,6 +53,12 @@ import java.util.concurrent.atomic.AtomicLong
  * run: their store is down) is logged and skipped. A record without a `type` header, or whose payload is not a JSON object for
  * a type this processor handles, is `INVALID` (parked, published, or logged; it never blocks its key). A type the processor
  * does not handle is acknowledged and skipped. A missing `id` header falls back to `<source>-<segment>-<position>`.
+ *
+ * **Versions.** A record names the version of its event type in the `snodra-schema-version` header ([EventHeaders.SCHEMA_VERSION]).
+ * Once the processor is interested in the type, a record whose version is not the one the processor consumes (the version of the
+ * event class of its handlers, and of its sagas in `default`: [LocalEventDispatcher.registeredVersion]) is acknowledged and skipped,
+ * counted as [Consumed.SKIPPED] under its type: a newer publisher and an older consumer coexist, and nothing is retried or
+ * dead-lettered. An absent header reads as 1; one that is not a version (`[1-9][0-9]*` up to 4294967295) is an `INVALID` record.
  *
  * **Sequencing** (mode `collection`): the keys of this processor's letters on the assigned segments are loaded on
  * assignment and added to on every park. A record with a stage-1 handler whose key is in that set is confirmed against
@@ -366,6 +373,18 @@ class EventConsumer(
         }
         val id = headers[EventHeaders.ID]?.takeIf { it.isNotBlank() } ?: "${spec.source}-${record.segment}-${record.position}".also {
             log.warn("Record of type {} at {}-{}@{} has no id header, using {} for idempotency", type, spec.source, record.segment, record.position, it)
+        }
+        // After the interest check: another version of a type this processor handles is not its contract, so it is skipped and
+        // acknowledged (the position advances; never retried, never a dead letter). An absent header reads 1; a malformed one is invalid.
+        val version = SchemaVersionHeaders.read(headers)
+        if (version == null) {
+            invalid(sub, record, id, "${EventHeaders.SCHEMA_VERSION} header '${headers[EventHeaders.SCHEMA_VERSION]}' is not a version (a positive integer up to ${SchemaVersionHeaders.MAX_VERSION})", type); return
+        }
+        val registered = dispatcher.registeredVersion(processor, type)
+        if (registered != null && registered.toLong() != version) {
+            log.debug("Record {} of type {} at {} is version {}, processor {} consumes version {}: skipped", id, type, where(record), version, processor, registered)
+            consumed(type, Consumed.SKIPPED)
+            advance(sub, record); return
         }
         val payload = record.payload
         val isObject = try { codec.decodeTree(payload).isObject } catch (_: Exception) { false }

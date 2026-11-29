@@ -5,6 +5,7 @@ import com.damoreira.snodra.messaging.api.Event
 import com.damoreira.snodra.messaging.api.MessageType
 import com.damoreira.snodra.messaging.codec.JsonCodec
 import com.damoreira.snodra.messaging.codec.MessageTypeResolver
+import com.damoreira.snodra.messaging.codec.SchemaVersionHeaders
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -24,6 +25,12 @@ internal const val DISPATCH_CORRELATION_HEADER = "correlation-id"
  * command, or publishes the event, in that trace. Absent when the event had none (or an invalid one).
  */
 internal const val DISPATCH_TRACEPARENT_HEADER = "traceparent"
+
+/**
+ * The headers of a `saga_dispatch` entry that keep the schema versions of the recorded message: [SchemaVersionHeaders.PAYLOAD] for a
+ * command and for an event, and [SchemaVersionHeaders.RESPONSE] for a command. An entry stored before they existed has none: it reads as version 1.
+ */
+internal val DISPATCH_VERSION_HEADERS: Set<String> = SchemaVersionHeaders.RESERVED
 
 /** Entries of one saga handling take `seq = version * SEQ_STRIDE + index`; a handling records at most `SEQ_STRIDE - 1` (999). */
 internal const val SEQ_STRIDE = 1000L
@@ -65,6 +72,13 @@ internal class RecordingSagaCommands(
     override fun publish(event: Event, key: String?) = record(DispatchKind.EVENT, event, key)
 
     private fun record(kind: DispatchKind, message: Any, routingKey: String?) {
+        // The schema versions of the message class, recorded with the dispatch: the relay sends the command or publishes the event
+        // with exactly these, whenever it runs (also after a restart, from the store).
+        val versions = if (kind == DispatchKind.COMMAND) {
+            typeResolver.requestVersionsOf(message::class).headers()
+        } else {
+            mapOf(SchemaVersionHeaders.PAYLOAD to typeResolver.versionOf(message::class).toString())
+        }
         val index = entries.size
         check(index < SEQ_STRIDE - 1) { "A saga handling may send and publish at most ${SEQ_STRIDE - 1} messages, was $index" }
         val seq = version * SEQ_STRIDE + index
@@ -75,7 +89,7 @@ internal class RecordingSagaCommands(
             kind = kind,
             type = typeResolver.typeNameOf(message::class),
             payload = String(codec.encode(message), Charsets.UTF_8),
-            headers = mapOf(DISPATCH_CORRELATION_HEADER to correlationId) + (traceparent?.let { mapOf(DISPATCH_TRACEPARENT_HEADER to it) } ?: emptyMap()),
+            headers = mapOf(DISPATCH_CORRELATION_HEADER to correlationId) + (traceparent?.let { mapOf(DISPATCH_TRACEPARENT_HEADER to it) } ?: emptyMap()) + versions,
             routingKey = routingKey,
             createdAt = now,
         )

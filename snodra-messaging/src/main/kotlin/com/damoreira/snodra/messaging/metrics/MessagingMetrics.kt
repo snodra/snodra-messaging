@@ -31,7 +31,7 @@ interface MessagingMetrics {
         /** The processor's stage-1 marker already existed, or the record's own dead letter did (a redelivery after a crash). */
         DUPLICATE,
 
-        /** The processor does not handle the type. */
+        /** The processor does not handle the type, or the record names another version of it than the processor consumes. */
         SKIPPED,
 
         /** Given up without a dead letter: mode `log`, or only the saga stage failed. */

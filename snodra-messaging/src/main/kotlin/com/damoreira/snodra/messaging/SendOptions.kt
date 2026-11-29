@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging
 
+import com.damoreira.snodra.messaging.codec.SchemaVersionHeaders
 import java.time.Duration
 import kotlin.random.Random
 
@@ -16,9 +17,10 @@ import kotlin.random.Random
  *   Default: `snodra.messaging.hub.retry.*` when enabled, else no retry.
  * @property headers extra request headers, delivered to the handler's `MessageContext.headers` whether it runs on
  *   another service (sent to the hub in `Request.headers`) or locally (short-circuit). The library's own headers
- *   (`authorization`, `traceparent`, `tracestate`, `correlation-id`, `correlationId`; compared ignoring case) cannot be
- *   set here: such a name is an `IllegalArgumentException` on construction. The saga relay uses it for `idempotency-key`
- *   and `saga-id`.
+ *   (`authorization`, `traceparent`, `tracestate`, `correlation-id`, `correlationId`, and the schema version headers
+ *   `snodra-schema-version` and `snodra-response-schema-version`; compared ignoring case) cannot be set here: such a name is
+ *   an `IllegalArgumentException` on construction, never silently overwritten. The library puts the schema version headers on
+ *   every request itself, from the message class. The saga relay uses this option for `idempotency-key` and `saga-id`.
  */
 data class SendOptions(
     val priority: Int? = null,
@@ -34,7 +36,7 @@ data class SendOptions(
     }
 
     private companion object {
-        val RESERVED_HEADERS = setOf("authorization", "traceparent", "tracestate", "correlation-id", "correlationid")
+        val RESERVED_HEADERS = setOf("authorization", "traceparent", "tracestate", "correlation-id", "correlationid") + SchemaVersionHeaders.RESERVED
     }
 }
 
