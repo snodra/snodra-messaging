@@ -84,7 +84,7 @@ class SchemaGenerator(
      * `update` as nested schemas (no `$schema`, no `title`).
      */
     fun subscriptionSchemaOf(initial: KType?, update: KType?, title: String, version: Int = 1): String {
-        val ctx = Ctx(title, version)
+        val ctx = Ctx(title, version, depth = 3) // root (1), $defs (2), then the nested schema
         fun nested(type: KType?, name: String): Any? =
             schemaFor(type?.let { ref(it, emptyMap()) } ?: ANY, ctx, listOf(name), topLevel = true)
         val defs = mapOf("initial" to nested(initial, "initial"), "update" to nested(update, "update"))
@@ -94,8 +94,14 @@ class SchemaGenerator(
     private fun document(title: String, body: Map<String, Any?>): Map<String, Any?> =
         linkedMapOf<String, Any?>("\$schema" to DIALECT, "title" to title).also { it.putAll(body) }
 
-    private class Ctx(val title: String, val version: Int) {
+    /**
+     * One generation: the types being expanded ([stack]), a running estimate of the document's size in bytes ([size]) and the JSON
+     * level of the schema being written ([depth], the root object is level 1). Both are checked as the document grows, so a type
+     * that expands without end fails at once instead of being built whole.
+     */
+    private class Ctx(val title: String, val version: Int, var depth: Int = 1) {
         val stack = ArrayDeque<String>()
+        var size = 0
     }
 
     private data class Ref(val klass: KClass<*>?, val args: List<Ref?>, val nullable: Boolean, val unresolved: String? = null) {
@@ -113,8 +119,38 @@ class SchemaGenerator(
 
     private fun schemaFor(ref: Ref?, ctx: Ctx, path: List<String>, topLevel: Boolean = false): Map<String, Any?> {
         val target = unwrapped(ref ?: ANY, ctx, path)
-        val schema = nonNullSchema(target, ctx, path)
-        return if (target.nullable && !topLevel) linkedMapOf("anyOf" to listOf(schema, mapOf("type" to "null"))) else schema
+        val nullable = target.nullable && !topLevel
+        checkBudget(ctx, path, 13) // `{"type":"x"}`: the least any schema takes
+        // A nullable schema sits in `{"anyOf":[X,{"type":"null"}]}`: two levels down.
+        val schema = if (nullable) deeper(ctx, path, 2) { nonNullSchema(target, ctx, path) } else nonNullSchema(target, ctx, path)
+        return if (nullable) linkedMapOf("anyOf" to listOf(schema, mapOf("type" to "null"))) else schema
+    }
+
+    /** Adds [bytes] to the running size of the document and stops the generation past the hub's limit, and past its depth limit. */
+    private fun checkBudget(ctx: Ctx, path: List<String>, bytes: Int) {
+        ctx.size += bytes
+        if (ctx.size > MessageContracts.MAX_SCHEMA_BYTES) {
+            unsupported(
+                ctx, path,
+                "is nested too deeply or expands without end: its schema is already over ${MessageContracts.MAX_SCHEMA_BYTES} bytes (64 KiB) before it is complete",
+            )
+        }
+        if (ctx.depth > MessageContracts.MAX_SCHEMA_DEPTH) {
+            unsupported(
+                ctx, path,
+                "is nested too deeply or expands without end: its schema is already more than ${MessageContracts.MAX_SCHEMA_DEPTH} levels deep",
+            )
+        }
+    }
+
+    private inline fun <T> deeper(ctx: Ctx, path: List<String>, levels: Int, block: () -> T): T {
+        ctx.depth += levels
+        try {
+            checkBudget(ctx, path, 0)
+            return block()
+        } finally {
+            ctx.depth -= levels
+        }
     }
 
     /** A Kotlin value class is written as its wrapped value, so it takes the schema of the property it wraps. */
@@ -185,6 +221,7 @@ class SchemaGenerator(
     }
 
     private fun enumSchema(java: Class<*>, ctx: Ctx, path: List<String>): Map<String, Any?> {
+        val firstWriting = HashMap<String, String>()
         val values = java.enumConstants.map { constant ->
             val written = try {
                 mapper.readTree(mapper.writeValueAsString(constant))
@@ -194,7 +231,14 @@ class SchemaGenerator(
             if (!written.isString) {
                 unsupported(ctx, path, "has the enum ${java.name}, whose constant ${(constant as Enum<*>).name} is written as $written, not as a string")
             }
-            written.stringValue("")
+            val value = written.stringValue("")
+            val name = (constant as Enum<*>).name
+            val earlier = firstWriting.putIfAbsent(value, name)
+            if (earlier != null) {
+                unsupported(ctx, path, "has the enum ${java.name}, whose constants $earlier and $name are both written as \"$value\": the values of an enum must be unique")
+            }
+            checkBudget(ctx, path, value.length + 3)
+            value
         }
         return linkedMapOf("type" to "string", "enum" to values)
     }
@@ -206,7 +250,7 @@ class SchemaGenerator(
             BooleanArray::class -> Ref(Boolean::class, emptyList(), false)
             else -> ref.args.firstOrNull()
         }
-        val schema = linkedMapOf<String, Any?>("type" to "array", "items" to schemaFor(element, ctx, path))
+        val schema = linkedMapOf<String, Any?>("type" to "array", "items" to deeper(ctx, path, 1) { schemaFor(element, ctx, path) })
         if (unique) schema["uniqueItems"] = true
         return schema
     }
@@ -216,7 +260,7 @@ class SchemaGenerator(
         if (key?.klass != String::class) {
             unsupported(ctx, path, "has a map with ${key?.describe()?.let { "keys of type $it" } ?: "unknown keys"}; maps must have string keys")
         }
-        return linkedMapOf("type" to "object", "additionalProperties" to schemaFor(ref.args.getOrNull(1), ctx, path))
+        return linkedMapOf("type" to "object", "additionalProperties" to deeper(ctx, path, 1) { schemaFor(ref.args.getOrNull(1), ctx, path) })
     }
 
     private fun objectSchema(ref: Ref, klass: KClass<*>, ctx: Ctx, path: List<String>): Map<String, Any?> {
@@ -232,6 +276,7 @@ class SchemaGenerator(
             ?: unsupported(ctx, path, "has the type ${klass.qualifiedName}, which has no primary constructor to read the properties from")
         val env = klass.typeParameters.mapIndexed { index, parameter -> parameter to (ref.args.getOrNull(index) ?: ANY) }.toMap()
         val wires = wires(klass.java)
+        checkBudget(ctx, path, 30)
         ctx.stack.addLast(key)
         try {
             val properties = linkedMapOf<String, Any?>()
@@ -240,7 +285,8 @@ class SchemaGenerator(
                 val name = parameter.name ?: continue
                 val wire = wires[name] ?: continue
                 val field = ref(parameter.type, env)
-                properties[wire.name] = schemaFor(field, ctx, path + name)
+                checkBudget(ctx, path + name, wire.name.length + 4)
+                properties[wire.name] = deeper(ctx, path + name, 2) { schemaFor(field, ctx, path + name) } // `properties` is a level of its own
                 val unwrappedField = unwrapped(field, ctx, path + name)
                 if (!unwrappedField.nullable && !parameter.isOptional && !wire.omittable) required += wire.name
             }

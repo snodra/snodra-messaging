@@ -42,6 +42,19 @@ internal fun overrideResource(type: String, version: Int): String = "snodra/sche
  * sent exactly as written (the hub canonicalises it), after strict checks of its raw bytes: valid UTF-8 without a byte
  * order mark, at most 64 KiB, one JSON object, nested at most 100 levels, no duplicate keys.
  *
+ * An override is never silently ignored. A resource that would not be used is refused with an [InvalidContractException]
+ * naming it, and pointing at the one that is:
+ *
+ * - the response of a subscription query is one document for the pair, `<request type>.Response` at the initial type's
+ *   version; a resource for the initial type or the update type alone (nested inside it) is refused;
+ * - a reply type with `@MessageType` is described by its own document (`<reply type>.v<version>`); a
+ *   `<request type>.Response.v<version>` resource next to it is refused, and so is a subscription's `<request type>.Response`
+ *   resource next to a resource of its initial or update type (two overrides for one document).
+ *
+ * A class reached as a field, a list item or a map value of another type is generated inside that type's document, whether or
+ * not it has `@MessageType`: its own override resource does not apply there and is not looked for. Override the document of the
+ * type that holds it.
+ *
  * Every failure is an [InvalidContractException] naming the type, raised when the document is asked for, before any
  * connection to the hub.
  */
@@ -78,6 +91,7 @@ class MessageContracts(
         val replyClass = reply?.classifier as? KClass<*>
         if (ResponseTypes.messageInterfaceOf(messageClass) == SubscriptionQuery::class) {
             val version = replyClass?.let { resolver.versionOf(it) } ?: 1
+            checkSubscriptionOverrides(messageClass, title, version, replyClass)
             return override(title, version) ?: generated(title, version) {
                 generator.subscriptionSchemaOf(reply, ResponseTypes.updateKTypeOf(messageClass), title, version)
             }
@@ -85,10 +99,44 @@ class MessageContracts(
         val named = replyClass?.takeIf { it.java.isAnnotationPresent(MessageType::class.java) }
         val type = named?.let { resolver.typeNameOf(it) } ?: title
         val version = named?.let { resolver.versionOf(it) } ?: 1
+        if (named != null && exists(title, version)) {
+            throw InvalidContractException(
+                "The schema override ${overrideResource(title, version)} describes the response of '${resolver.typeNameOf(messageClass)}', " +
+                    "but its reply type '$type' has its own document, which is used instead: remove the resource, or move its content to " +
+                    overrideResource(type, version),
+            )
+        }
         return override(type, version) ?: generated(type, version) {
             generator.schemaOf(reply ?: Any::class.starProjectedType, type, version)
         }
     }
+
+    /**
+     * Refuses the resources of a subscription query that would not be used: one for its initial or update type (nested in the
+     * pair's document), and two overrides for the one response document.
+     */
+    private fun checkSubscriptionOverrides(messageClass: KClass<*>, title: String, version: Int, initial: KClass<*>?) {
+        val update = ResponseTypes.updateKTypeOf(messageClass)?.classifier as? KClass<*>
+        val nested = listOfNotNull(initial, update).distinct().mapNotNull { klass ->
+            val resource = overrideResource(resolver.typeNameOf(klass), resolver.versionOf(klass))
+            resource.takeIf { classLoader.getResource(it) != null }
+        }
+        if (nested.isEmpty()) return
+        val whole = overrideResource(title, version)
+        val request = resolver.typeNameOf(messageClass)
+        if (exists(title, version)) {
+            throw InvalidContractException(
+                "Two schema overrides for the response of '$request': $whole and ${nested.joinToString(" and ")}. The response of a " +
+                    "subscription query is one document for the initial and the update type, and $whole is the one used: remove the other",
+            )
+        }
+        throw InvalidContractException(
+            "The schema override ${nested.first()} cannot apply: '$request' is a subscription query, and its initial and update types " +
+                "are nested in one response document. Describe the whole response with $whole (its \$defs hold \"initial\" and \"update\")",
+        )
+    }
+
+    private fun exists(type: String, version: Int): Boolean = classLoader.getResource(overrideResource(type, version)) != null
 
     private fun generated(type: String, version: Int, schema: () -> String): Document =
         schema().let { checkLimits(type, it); Document(version, it, false) }

@@ -270,6 +270,33 @@ data class SchemaHoldsResult(val outcome: Result<String>) : Command<Unit>
 @MessageType("fixtures.NullableWatch")
 data class SchemaNullableWatch(val account: Int) : SubscriptionQuery<SchemaVersionedRow?, SchemaChange?>
 
+data class SchemaW0(val a: String)
+data class SchemaW1(val f0: SchemaW0, val f1: SchemaW0, val f2: SchemaW0, val f3: SchemaW0, val f4: SchemaW0, val f5: SchemaW0, val f6: SchemaW0, val f7: SchemaW0, val f8: SchemaW0, val f9: SchemaW0)
+data class SchemaW2(val f0: SchemaW1, val f1: SchemaW1, val f2: SchemaW1, val f3: SchemaW1, val f4: SchemaW1, val f5: SchemaW1, val f6: SchemaW1, val f7: SchemaW1, val f8: SchemaW1, val f9: SchemaW1)
+data class SchemaW3(val f0: SchemaW2, val f1: SchemaW2, val f2: SchemaW2, val f3: SchemaW2, val f4: SchemaW2, val f5: SchemaW2, val f6: SchemaW2, val f7: SchemaW2, val f8: SchemaW2, val f9: SchemaW2)
+data class SchemaW4(val f0: SchemaW3, val f1: SchemaW3, val f2: SchemaW3, val f3: SchemaW3, val f4: SchemaW3, val f5: SchemaW3, val f6: SchemaW3, val f7: SchemaW3, val f8: SchemaW3, val f9: SchemaW3)
+data class SchemaW5(val f0: SchemaW4, val f1: SchemaW4, val f2: SchemaW4, val f3: SchemaW4, val f4: SchemaW4, val f5: SchemaW4, val f6: SchemaW4, val f7: SchemaW4, val f8: SchemaW4, val f9: SchemaW4)
+data class SchemaW6(val f0: SchemaW5, val f1: SchemaW5, val f2: SchemaW5, val f3: SchemaW5, val f4: SchemaW5, val f5: SchemaW5, val f6: SchemaW5, val f7: SchemaW5, val f8: SchemaW5, val f9: SchemaW5)
+data class SchemaW7(val f0: SchemaW6, val f1: SchemaW6, val f2: SchemaW6, val f3: SchemaW6, val f4: SchemaW6, val f5: SchemaW6, val f6: SchemaW6, val f7: SchemaW6, val f8: SchemaW6, val f9: SchemaW6)
+data class SchemaW8(val f0: SchemaW7, val f1: SchemaW7, val f2: SchemaW7, val f3: SchemaW7, val f4: SchemaW7, val f5: SchemaW7, val f6: SchemaW7, val f7: SchemaW7, val f8: SchemaW7, val f9: SchemaW7)
+
+@MessageType("fixtures.Wide")
+data class SchemaWide(val tree: SchemaW8) : Command<Unit>
+
+enum class SchemaTwice(@get:com.fasterxml.jackson.annotation.JsonValue val wire: String) { FIRST("same"), SECOND("same") }
+
+@MessageType("fixtures.Twice")
+data class SchemaHoldsTwice(val twice: SchemaTwice) : Command<Unit>
+
+@MessageType("fixtures.Quote")
+data class SchemaQuote(val sku: String) : Command<SchemaQuoted>
+
+@MessageType("fixtures.Quoted", version = 2)
+data class SchemaQuoted(val price: Int)
+
+@MessageType("fixtures.Holder")
+data class SchemaHolder(val quoted: SchemaQuoted, val rows: List<SchemaVersionedRow>) : Command<Unit>
+
 class SchemaGeneratorTest {
     private val resolver = MessageTypeResolver("svc")
     private val generator = SchemaGenerator(resolver)
@@ -742,5 +769,96 @@ class SchemaGeneratorTest {
             document.schema,
         )
         assertEquals(4, document.version)
+    }
+
+    @Test fun `a wide non recursive graph fails fast on the running size budget`() {
+        val started = System.nanoTime()
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaWide::class) }
+        val millis = (System.nanoTime() - started) / 1_000_000
+        assertContains(e.message!!, "fixtures.Wide")
+        assertContains(e.message!!, "nested too deeply or expands without end")
+        assertTrue(millis < 1_000, "failed in $millis ms")
+    }
+
+    @Test fun `an enum with two constants written as one string is refused naming both`() {
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaHoldsTwice::class) }
+        assertContains(e.message!!, "fixtures.Twice")
+        assertContains(e.message!!, "field 'twice'")
+        assertContains(e.message!!, "FIRST")
+        assertContains(e.message!!, "SECOND")
+        assertContains(e.message!!, "\"same\"")
+    }
+
+    @Test fun `a whole response override for a subscription query is used and flagged`(@TempDir dir: File) {
+        val written = """{"type":"object","title":"whole"}"""
+        val withOverride = contractsWith(dir, "snodra/schemas/fixtures.Watch.Response.v4.schema.json" to written)
+        val document = withOverride.response(SchemaWatch::class)
+        assertEquals(4, document.version)
+        assertTrue(document.override)
+        assertEquals(written, document.schema)
+    }
+
+    @Test fun `a whole response override for a Unit reply is used and flagged`(@TempDir dir: File) {
+        val written = """{"type":"object","title":"nothing"}"""
+        val withOverride = contractsWith(dir, "snodra/schemas/fixtures.Cancel.Response.v1.schema.json" to written)
+        val document = withOverride.response(SchemaCancel::class)
+        assertEquals(1, document.version)
+        assertTrue(document.override)
+        assertEquals(written, document.schema)
+        assertFalse(withOverride.payload(SchemaCancel::class).override)
+    }
+
+    @Test fun `an override for the initial type of a subscription is refused pointing at the whole response resource`(@TempDir dir: File) {
+        val withOverride = contractsWith(dir, "snodra/schemas/fixtures.Row.v4.schema.json" to """{"type":"object"}""")
+        val e = assertThrows<InvalidContractException> { withOverride.response(SchemaWatch::class) }
+        assertContains(e.message!!, "snodra/schemas/fixtures.Row.v4.schema.json")
+        assertContains(e.message!!, "snodra/schemas/fixtures.Watch.Response.v4.schema.json")
+        assertContains(e.message!!, "fixtures.Watch")
+    }
+
+    @Test fun `an override for the update type of a subscription is refused`(@TempDir dir: File) {
+        val withOverride = contractsWith(dir, "snodra/schemas/svc.SchemaChange.v1.schema.json" to """{"type":"object"}""")
+        val e = assertThrows<InvalidContractException> { withOverride.response(SchemaWatch::class) }
+        assertContains(e.message!!, "snodra/schemas/svc.SchemaChange.v1.schema.json")
+        assertContains(e.message!!, "snodra/schemas/fixtures.Watch.Response.v4.schema.json")
+    }
+
+    @Test fun `a subscription with a whole response resource and a nested one is refused naming both`(@TempDir dir: File) {
+        val withOverride = contractsWith(
+            dir,
+            "snodra/schemas/fixtures.Watch.Response.v4.schema.json" to """{"type":"object"}""",
+            "snodra/schemas/fixtures.Row.v4.schema.json" to """{"type":"object"}""",
+        )
+        val e = assertThrows<InvalidContractException> { withOverride.response(SchemaWatch::class) }
+        assertContains(e.message!!, "snodra/schemas/fixtures.Watch.Response.v4.schema.json")
+        assertContains(e.message!!, "snodra/schemas/fixtures.Row.v4.schema.json")
+        assertContains(e.message!!, "Two schema overrides")
+    }
+
+    @Test fun `a reply with a message type name and a request response resource is refused naming both`(@TempDir dir: File) {
+        val withOverride = contractsWith(
+            dir,
+            "snodra/schemas/fixtures.Quote.Response.v2.schema.json" to """{"type":"object"}""",
+        )
+        val e = assertThrows<InvalidContractException> { withOverride.response(SchemaQuote::class) }
+        assertContains(e.message!!, "snodra/schemas/fixtures.Quote.Response.v2.schema.json")
+        assertContains(e.message!!, "snodra/schemas/fixtures.Quoted.v2.schema.json")
+        // The reply's own resource alone is the way, and a resource at another version is not this response's.
+        val own = contractsWith(File(dir, "own"), "snodra/schemas/fixtures.Quoted.v2.schema.json" to """{"type":"object"}""")
+        assertTrue(own.response(SchemaQuote::class).override)
+        val otherVersion = contractsWith(File(dir, "other"), "snodra/schemas/fixtures.Quote.Response.v1.schema.json" to """{"type":"object"}""")
+        assertFalse(otherVersion.response(SchemaQuote::class).override)
+    }
+
+    @Test fun `the override of a message type class nested in another type does not apply`(@TempDir dir: File) {
+        val withOverride = contractsWith(
+            dir,
+            "snodra/schemas/fixtures.Quoted.v2.schema.json" to """{"type":"object","title":"override"}""",
+            "snodra/schemas/fixtures.Row.v4.schema.json" to """{"type":"object","title":"override"}""",
+        )
+        val document = withOverride.payload(SchemaHolder::class)
+        assertFalse(document.override)
+        assertContains(document.schema, """"price":{"type":"integer"}""")
+        assertContains(document.schema, """"n":{"type":"integer"}""")
     }
 }
