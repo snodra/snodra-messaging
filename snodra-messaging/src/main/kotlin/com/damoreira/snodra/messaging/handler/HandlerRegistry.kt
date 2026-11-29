@@ -56,6 +56,9 @@ class HandlerRegistry(private val typeResolver: MessageTypeResolver) {
     fun idempotentHandlers(): List<HandlerMethod> =
         (events.values.flatten() + commands.values + queries.values).filter { it.idempotency != null }
 
+    /** Every registered handler, events first, then commands and queries. */
+    fun handlers(): List<HandlerMethod> = events.values.flatten() + commands.values + queries.values
+
     /** The event handlers of [type] in every processor. */
     fun eventHandlers(type: String): List<HandlerMethod> = events[type]?.toList().orEmpty()
 

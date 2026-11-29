@@ -1,6 +1,7 @@
 package com.damoreira.snodra.messaging.saga
 
 import com.damoreira.snodra.messaging.MessageContext
+import kotlin.reflect.KClass
 
 /**
  * The second stage of local event dispatch: the saga runtime. [interested] says whether any saga type reacts to events
@@ -17,6 +18,12 @@ interface SagaStage {
     /** The event types some saga type reacts to (listed in the `default` processor's status). */
     fun eventTypes(): Set<String> = emptySet()
 
+    /**
+     * The class every [eventTypes] entry decodes to, per handler: the hub catalogue declares each consumed event type with the
+     * version and schema of its class. A stage that lists event types lists their classes here too.
+     */
+    fun eventClasses(): Map<String, List<SagaEventClass>> = emptyMap()
+
     companion object {
         /** No sagas: not interested in anything. */
         val NONE: SagaStage = object : SagaStage {
@@ -26,3 +33,6 @@ interface SagaStage {
         }
     }
 }
+
+/** One saga handler of an event type: the saga type [saga], the handler method [handler] and the class [klass] the payload decodes to. */
+class SagaEventClass(val saga: String, val handler: String, val klass: KClass<*>)

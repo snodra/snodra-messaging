@@ -3,7 +3,9 @@ package com.damoreira.snodra.messaging.config
 import com.damoreira.snodra.messaging.CommandBus
 import com.damoreira.snodra.messaging.QueryBus
 import com.damoreira.snodra.messaging.codec.JsonCodec
+import com.damoreira.snodra.messaging.codec.MessageContracts
 import com.damoreira.snodra.messaging.codec.MessageTypeResolver
+import com.damoreira.snodra.messaging.codec.SchemaGenerator
 import com.damoreira.snodra.messaging.handler.HandlerInvoker
 import com.damoreira.snodra.messaging.handler.HandlerRegistry
 import com.damoreira.snodra.messaging.hub.HubClientMetrics
@@ -21,6 +23,10 @@ import com.damoreira.snodra.messaging.hub.HubSettings
 import com.damoreira.snodra.messaging.hub.HubTargets
 import com.damoreira.snodra.messaging.hub.InboundRequestDispatcher
 import com.damoreira.snodra.messaging.hub.SubscriptionRegistry
+import com.damoreira.snodra.messaging.hub.contractsOf
+import com.damoreira.snodra.messaging.saga.SagaStage
+import com.damoreira.snodra.server.v1.EventContract
+import com.damoreira.snodra.server.v1.MessageContract
 import com.damoreira.snodra.messaging.events.ProcessorStatusSource
 import com.damoreira.snodra.messaging.metrics.MessagingMetrics
 import com.damoreira.snodra.messaging.metrics.NoopMessagingMetrics
@@ -47,6 +53,7 @@ import org.springframework.context.SmartLifecycle
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import org.springframework.core.io.ResourceLoader
 import java.time.Duration
 import java.util.concurrent.Executors
 import java.net.URI
@@ -116,6 +123,10 @@ class HubAutoConfiguration {
         certificate: ObjectProvider<HubClientCertificate>,
         processorStatus: ObjectProvider<ProcessorStatusSource>,
         processorControl: ObjectProvider<ProcessorControl>,
+        codec: JsonCodec,
+        typeResolver: MessageTypeResolver,
+        sagaStages: ObjectProvider<SagaStage>,
+        resourceLoader: ResourceLoader,
     ): HubLifecycle {
         val hub = properties.hub
         // First: a client certificate next to a token or OAuth2 fails with that message, before any token file is read.
@@ -151,7 +162,12 @@ class HubAutoConfiguration {
             // Looked up per request, as the status: an instance without event processors answers UNKNOWN_PROCESSOR.
             control = { request, reply -> (processorControl.getIfAvailable() ?: NO_PROCESSOR_CONTROL).handle(request, reply) },
         )
-        return HubLifecycle(connections, registry, scope, handlerDispatcher, subscriptions = subscriptions)
+        // The documents come from the application's codec: the property names a schema declares are the ones its mapper writes.
+        val contracts = MessageContracts(typeResolver, SchemaGenerator(typeResolver, codec.mapper), resourceLoader.classLoader ?: HubLifecycle::class.java.classLoader)
+        return HubLifecycle(
+            connections, registry, scope, handlerDispatcher, subscriptions = subscriptions,
+            declared = { contractsOf(registry, sagaStages.orderedStream().toList(), contracts) },
+        )
     }
 
     @Bean
@@ -317,8 +333,11 @@ class HubAutoConfiguration {
 
 /**
  * Starts the [connections] after every singleton is initialised (so every handler bean is in the registry), announcing
- * the registry's command, exclusive query and shared query types and re-announcing them whenever handlers are added
- * later.
+ * the registry's command, exclusive query and shared query types with the contract of each and of every consumed event
+ * type ([declared]), and re-announcing them whenever handlers are added later.
+ *
+ * The contracts are computed before the first announce and before any connection opens: a schema that cannot be generated, a
+ * version below 1 or two handlers of one event type that disagree fail the startup there, naming the type.
  *
  * Phase [PHASE] is below the web server's start/stop phase (`WebServerApplicationContext.START_STOP_LIFECYCLE_PHASE`,
  * `DEFAULT_PHASE - 2048` in Boot 4.1), so the hub connection starts before the server accepts traffic and stops only
@@ -336,6 +355,7 @@ class HubLifecycle(
     private val handlerDispatcher: ExecutorCoroutineDispatcher? = null,
     private val drainTimeout: Duration = Duration.ofSeconds(5),
     private val subscriptions: SubscriptionRegistry? = null,
+    private val declared: () -> Pair<List<MessageContract>, List<EventContract>> = { emptyList<MessageContract>() to emptyList() },
 ) : SmartLifecycle {
     private val log = LoggerFactory.getLogger(HubLifecycle::class.java)
     @Volatile private var running = false
@@ -343,9 +363,16 @@ class HubLifecycle(
     @Synchronized
     override fun start() {
         if (running) return
+        val contracts = try {
+            declared()
+        } catch (e: RuntimeException) {
+            scope.cancel() // nothing was started: no connection is opened, nothing is announced
+            handlerDispatcher?.close()
+            throw e
+        }
         running = true // before the first announce: announce() is a no-op once stopped
-        announce()
-        registry.onChange(::announce)
+        announce(contracts)
+        registry.onChange { if (running) announce(declared()) }
         connections.start()
     }
 
@@ -374,8 +401,13 @@ class HubLifecycle(
     override fun isRunning(): Boolean = running
     override fun getPhase(): Int = PHASE
 
-    private fun announce() {
-        if (running) connections.register(registry.commandTypes(), registry.exclusiveQueryTypes(), registry.sharedQueryTypes(), registry.subscriptionQueryTypes())
+    private fun announce(contracts: Pair<List<MessageContract>, List<EventContract>>) {
+        if (running) {
+            connections.register(
+                registry.commandTypes(), registry.exclusiveQueryTypes(), registry.sharedQueryTypes(), registry.subscriptionQueryTypes(),
+                contracts.first, contracts.second,
+            )
+        }
     }
 
     companion object {

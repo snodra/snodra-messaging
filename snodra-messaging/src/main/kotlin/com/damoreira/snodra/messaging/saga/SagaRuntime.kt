@@ -60,6 +60,10 @@ class SagaRuntime(
 
     override fun eventTypes(): Set<String> = byEvent.keys
 
+    override fun eventClasses(): Map<String, List<SagaEventClass>> = byEvent.mapValues { (type, sagaTypes) ->
+        sagaTypes.flatMap { sagaType -> sagaType.eventHandlers[type].orEmpty().map { SagaEventClass(sagaType.name, it.function.name, it.eventClass) } }
+    }
+
     override fun process(type: String, payload: ByteArray, ctx: MessageContext): Boolean {
         var applied = false
         for (sagaType in byEvent[type].orEmpty()) {

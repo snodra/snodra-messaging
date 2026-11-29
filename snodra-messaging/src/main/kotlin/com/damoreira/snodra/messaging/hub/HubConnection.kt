@@ -11,9 +11,11 @@ import com.damoreira.snodra.server.v1.ControlRequest
 import com.damoreira.snodra.server.v1.Error
 import com.damoreira.snodra.server.v1.Flow
 import com.damoreira.snodra.server.v1.ErrorCode
+import com.damoreira.snodra.server.v1.EventContract
 import com.damoreira.snodra.server.v1.Heartbeat
 import com.damoreira.snodra.server.v1.HubGrpcKt
 import com.damoreira.snodra.server.v1.InstanceStatus
+import com.damoreira.snodra.server.v1.MessageContract
 import com.damoreira.snodra.server.v1.ProcessorStatus
 import com.damoreira.snodra.server.v1.Permits
 import com.damoreira.snodra.server.v1.Register
@@ -108,12 +110,14 @@ data class HubSettings(
 
 /**
  * True when the hub closed the stream because it refuses this registration: a service name or handled type another
- * service owns (`ALREADY_EXISTS`), an invalid registration (`INVALID_ARGUMENT`), no or an unknown token
- * (`UNAUTHENTICATED`), or a service name or type the token's ACL entry does not grant (`PERMISSION_DENIED`). Trying
+ * service owns (`ALREADY_EXISTS`), an invalid registration (`INVALID_ARGUMENT`), a contract that is live with a different
+ * schema (`FAILED_PRECONDITION`), no or an unknown token (`UNAUTHENTICATED`), or a service name or type the token's ACL
+ * entry does not grant (`PERMISSION_DENIED`). Trying
  * again at once cannot succeed, so these are retried at the backoff cap and exposed in [HubConnection.lastRejection].
  */
 internal fun isRegistrationRejection(status: Status): Boolean = when (status.code) {
-    Status.Code.ALREADY_EXISTS, Status.Code.INVALID_ARGUMENT, Status.Code.UNAUTHENTICATED, Status.Code.PERMISSION_DENIED -> true
+    Status.Code.ALREADY_EXISTS, Status.Code.INVALID_ARGUMENT, Status.Code.FAILED_PRECONDITION,
+    Status.Code.UNAUTHENTICATED, Status.Code.PERMISSION_DENIED -> true
     else -> false
 }
 
@@ -159,8 +163,8 @@ internal object ReconnectBackoff {
  *
  * When the stream fails, every request written to it fails with [HubConnectionLostException] (outcome unknown) and the
  * loop reconnects with jittered exponential backoff ([ReconnectBackoff]); a stream that reached the handshake resets
- * the backoff to `backoffMin`. A stream the hub closed with `ALREADY_EXISTS`, `INVALID_ARGUMENT`, `UNAUTHENTICATED` or
- * `PERMISSION_DENIED` is a registration rejection ([isRegistrationRejection]): exposed in [lastRejection], retried at
+ * the backoff to `backoffMin`. A stream the hub closed with `ALREADY_EXISTS`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION`,
+ * `UNAUTHENTICATED` or `PERMISSION_DENIED` is a registration rejection ([isRegistrationRejection]): exposed in [lastRejection], retried at
  * `backoffMax` and logged at `error` once per distinct message (then at `debug`). The static token
  * ([HubSettings.token]) goes in `Register.credentials` of every stream, read when the stream opens (a token file is re-read
  * on every reconnect) and never logged. A request that could not be written to a live stream fails with [HubUnavailableException].
@@ -384,7 +388,7 @@ class HubConnection(
     }
 
     private val lock = Any() // guards registration, generation and current
-    private var registration = buildRegister(emptySet(), emptySet(), emptySet(), emptySet())
+    private var registration = buildRegister(emptySet(), emptySet(), emptySet(), emptySet(), emptyList(), emptyList())
     private val generation = MutableStateFlow(0L) // bumped by every register(...)
     private val acknowledged = MutableStateFlow(-1L) // generation confirmed by the hub on the current stream
     @Volatile private var current: Stream? = null
@@ -528,16 +532,20 @@ class HubConnection(
     /**
      * Replaces the announced handler types ([sharedQueryTypes]: `@QueryHandler(shared = true)`, sent as
      * `shared_query_types`; [subscriptionQueryTypes]: the query types, of either list, served by a subscription handler, sent as
-     * `subscription_query_types`); sent now if a stream is open and re-sent on every reconnect.
+     * `subscription_query_types`); sent now if a stream is open and re-sent on every reconnect. [contracts] and [eventContracts]
+     * are the contract of every handled type and of every consumed event type (`Register.contracts`, `Register.event_contracts`);
+     * a registration without types carries none.
      */
     fun register(
         commandTypes: Set<String>,
         queryTypes: Set<String>,
         sharedQueryTypes: Set<String> = emptySet(),
         subscriptionQueryTypes: Set<String> = emptySet(),
+        contracts: List<MessageContract> = emptyList(),
+        eventContracts: List<EventContract> = emptyList(),
     ) {
         synchronized(lock) {
-            registration = buildRegister(commandTypes, queryTypes, sharedQueryTypes, subscriptionQueryTypes)
+            registration = buildRegister(commandTypes, queryTypes, sharedQueryTypes, subscriptionQueryTypes, contracts, eventContracts)
             generation.value += 1
             current?.let(::announce)
         }
@@ -1130,6 +1138,8 @@ class HubConnection(
         queryTypes: Set<String>,
         sharedQueryTypes: Set<String>,
         subscriptionQueryTypes: Set<String>,
+        contracts: List<MessageContract>,
+        eventContracts: List<EventContract>,
     ): Register = Register.newBuilder()
         .setServiceName(serviceName)
         .setInstanceId(instanceId)
@@ -1137,6 +1147,8 @@ class HubConnection(
         .addAllQueryTypes(queryTypes.sorted())
         .addAllSharedQueryTypes(sharedQueryTypes.sorted())
         .addAllSubscriptionQueryTypes(subscriptionQueryTypes.sorted())
+        .addAllContracts(contracts)
+        .addAllEventContracts(eventContracts)
         .setClientVersion(HubProtocol.CLIENT_VERSION)
         .setLoadFactor(loadFactor)
         .putAllTags(tags)
@@ -1145,7 +1157,11 @@ class HubConnection(
     /** Writes the current registration followed by a heartbeat whose echo confirms it; returns that heartbeat's `sent_at_ms`. Caller holds [lock]. */
     private fun announce(stream: Stream): Long {
         val register = registration.toBuilder().setInitialPermits(stream.initialPermits)
-            .apply { if (stream.draining) clearCommandTypes().clearQueryTypes().clearSharedQueryTypes().clearSubscriptionQueryTypes() }
+            .apply {
+                if (stream.draining) {
+                    clearCommandTypes().clearQueryTypes().clearSharedQueryTypes().clearSubscriptionQueryTypes().clearContracts().clearEventContracts()
+                }
+            }
             // Every Register of the stream carries the stream's token (the hub reads it from the first one only).
             .apply { synchronized(stream) { stream.credentials }?.let { credentials = it } }
             .build()

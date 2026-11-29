@@ -1,16 +1,21 @@
 package com.damoreira.snodra.messaging.test
 
+import com.damoreira.snodra.messaging.codec.MessageContracts
+import com.google.protobuf.ByteString
 import com.damoreira.snodra.server.v1.Cancel
+import com.damoreira.snodra.server.v1.ContractKind
 import com.damoreira.snodra.server.v1.Credentials
 import com.damoreira.snodra.server.v1.ClientMessage
 import com.damoreira.snodra.server.v1.ControlReply
 import com.damoreira.snodra.server.v1.ControlRequest
 import com.damoreira.snodra.server.v1.Error
 import com.damoreira.snodra.server.v1.ErrorCode
+import com.damoreira.snodra.server.v1.EventContract
 import com.damoreira.snodra.server.v1.Flow
 import com.damoreira.snodra.server.v1.Heartbeat
 import com.damoreira.snodra.server.v1.HubGrpcKt
 import com.damoreira.snodra.server.v1.InstanceStatus
+import com.damoreira.snodra.server.v1.MessageContract
 import com.damoreira.snodra.server.v1.Register
 import com.damoreira.snodra.server.v1.RegisterAck
 import com.damoreira.snodra.server.v1.Reply
@@ -146,6 +151,17 @@ import java.util.concurrent.TimeUnit
  * checked (the double does not know the issuer's keys): the real hub image covers them. A `ClientMessage.credentials` is recorded ([credentialsSeenFrom]) and judged like a `Register`'s against the session's own service (an invalid one or one for
  * another service closes the stream in `enforce`); [jwtsSeenFrom] lists the JWTs of the `Register`s.
  *
+ * Message contracts: with [catalog] on (it is off by default: the raw registrations of most tests declare none), every `Register` is
+ * judged as the real hub with its catalogue on judges it: each type of `command_types`, `query_types` and `shared_query_types`
+ * has exactly one `MessageContract` and no contract names another type, its kind and its `shared` and `subscription` flags agree with
+ * the lists, a schema is a UTF-8 JSON object of at most 64 KiB nested at most 100 levels, an event contract names its type once
+ * (all `INVALID_ARGUMENT`), and a contract whose (type, payload version, response version) is live with another schema, served by
+ * any instance of any service, is `FAILED_PRECONDITION` ("a changed schema needs a new version"; schemas are compared canonically:
+ * keys sorted, no insignificant whitespace). A contract is live while a registered session declares it: a later `Register` of the
+ * session replaces its contracts (an empty one strips them) and the end of the stream strips them. A version of 0 reads as 1.
+ * [contracts] and [eventContracts] show what is live; with [catalog] off the contracts are ignored, as the real hub does, and the
+ * `Register` is still kept by [lastRegisterFrom].
+ *
  * Processor control: [control] writes a `ControlRequest` to an instance's session and waits for the
  * `ControlReply` with its `control_id` from that session; every reply received is kept
  * ([controlRepliesFrom]), the unmatched ones too.
@@ -158,6 +174,14 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
     /** Default reply timeout for requests with `timeoutMs == 0`. */
     @Volatile
     var replyTimeout: Duration = Duration.ofSeconds(5)
+
+    /**
+     * True: the hub judges and keeps contracts like the real hub with its catalogue on (`SNODRA_SERVER_CATALOG=on`, its default), so a
+     * handled type without a contract is refused. False (the default here): contracts are ignored and nothing is required of a
+     * `Register`.
+     */
+    @Volatile
+    var catalog: Boolean = false
 
     /** Set false to stop echoing heartbeats (still counted), simulating a hub that silently stopped answering. */
     @Volatile
@@ -263,6 +287,9 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
         @Volatile var sharedTypes: Set<String> = emptySet()
         /** The query types the session declared in `Register.subscription_query_types`. */
         @Volatile var subscriptionTypes: Set<String> = emptySet()
+        /** The contracts and event contracts of the session's latest accepted `Register`, schemas canonical; empty without the catalogue. */
+        @Volatile var contracts: List<LiveContract> = emptyList()
+        @Volatile var events: List<LiveEvent> = emptyList()
         @Volatile var registered = false
         /** The stream's first `Register` was judged for credentials (only the first counts). */
         var credentialsJudged = false
@@ -284,6 +311,13 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
     }
 
     private class Queued(val request: Request, val seq: Long)
+
+    private class LiveContract(
+        val type: String, val kind: ContractKind, val shared: Boolean, val subscription: Boolean,
+        val payloadVersion: Int, val responseVersion: Int, val payloadSchema: String, val responseSchema: String, val schemaOverride: Boolean,
+    )
+
+    private class LiveEvent(val type: String, val payloadVersion: Int, val payloadSchema: String, val schemaOverride: Boolean)
 
     /**
      * A forwarded request: a unary one with its own deadline [timer], one target of [gather], the target of [stream], or
@@ -510,6 +544,33 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
     /** Updates the hub holds for the subscription [requestId] (beyond the credit, or before its initial part); 0 when it is not open. */
     fun bufferedUpdatesOf(requestId: String): Int = synchronized(lock) { subscriptions[requestId]?.buffer?.size ?: 0 }
 
+    /**
+     * Every live command and query contract (see the class comment), sorted by type, then payload version, then response version.
+     * The schemas are canonical.
+     */
+    fun contracts(): List<HubContract> = sessions.filter { it.registered }.flatMap { session -> session.contracts.map { it to session } }
+        .groupBy { (c, _) -> Triple(c.type, c.payloadVersion, c.responseVersion) }
+        .map { (key, entries) ->
+            val first = entries.first().first
+            HubContract(
+                key.first, first.kind == ContractKind.CONTRACT_KIND_COMMAND, first.shared, first.subscription, key.second, key.third,
+                first.payloadSchema, first.responseSchema, first.schemaOverride,
+                entries.mapTo(sortedSetOf()) { it.second.serviceName }, entries.mapTo(sortedSetOf()) { it.second.instanceId },
+            )
+        }
+        .sortedWith(compareBy({ it.type }, { it.payloadVersion }, { it.responseVersion }))
+
+    /** Every live event contract, sorted by type, then payload version; the schemas are canonical. */
+    fun eventContracts(): List<HubEventContract> = sessions.filter { it.registered }.flatMap { session -> session.events.map { it to session } }
+        .groupBy { (e, _) -> e.type to e.payloadVersion }
+        .map { (key, entries) ->
+            HubEventContract(
+                key.first, key.second, entries.first().first.payloadSchema, entries.first().first.schemaOverride,
+                entries.mapTo(sortedSetOf()) { it.second.serviceName }, entries.mapTo(sortedSetOf()) { it.second.instanceId },
+            )
+        }
+        .sortedWith(compareBy({ it.type }, { it.payloadVersion }))
+
     /** The ack this hub sends for every accepted `Register`. */
     fun registerAck(): RegisterAck = RegisterAck.newBuilder()
         .setHubId(hubId)
@@ -600,6 +661,8 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
             throw Status.INVALID_ARGUMENT.withDescription("Register.initial_permits must be at least 1").asException()
         }
         authorizeRegister(session, reg)
+        val declaredContracts = if (catalog) validatedContracts(reg) else emptyList()
+        val declaredEvents = if (catalog) validatedEvents(reg) else emptyList()
         val exclusive = (reg.commandTypesList + reg.queryTypesList).toSet()
         val shared = reg.sharedQueryTypesList.toSet()
         shared.firstOrNull { it in exclusive }?.let { type ->
@@ -647,6 +710,7 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
                     throw Status.ALREADY_EXISTS.withDescription("type $type is registered by service ${other.serviceName} as $what").asException()
                 }
             }
+            if (catalog) checkContracts(session, reg, exclusive, shared, declared, declaredContracts, declaredEvents)
             val first = !session.registered
             // Like the real hub: one session per instance id, the newer stream wins and the older one stops being routed to.
             val older = if (first && replaceSessions) {
@@ -665,6 +729,8 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
             session.commandTypes = reg.commandTypesList.toSet()
             session.sharedTypes = shared
             session.subscriptionTypes = declared
+            session.contracts = declaredContracts
+            session.events = declaredEvents
             if (first) streamsOpened.merge(reg.instanceId, 1, Int::plus)
             older
         }
@@ -679,6 +745,131 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
         // Written before this stream's next message is handled, so it precedes the echo of the following heartbeat.
         session.ack = ServerMessage.newBuilder().setRegisterAck(registerAck()).build()
         acks.merge(reg.instanceId, 1, Int::plus)
+    }
+
+    private fun invalid(message: String): Nothing = throw Status.INVALID_ARGUMENT.withDescription(message).asException()
+
+    private fun contractLabel(type: String, payloadVersion: Int, responseVersion: Int) = "$type (payload $payloadVersion, response $responseVersion)"
+
+    private fun eventLabel(type: String, payloadVersion: Int) = "event $type (payload $payloadVersion)"
+
+    /** A schema document as the real hub stores it: canonical, within the limits, a JSON object; otherwise the reason it is refused. */
+    private fun canonicalSchema(bytes: ByteString, label: String): String {
+        val reason = when {
+            bytes.size() > MessageContracts.MAX_SCHEMA_BYTES -> "schema document is larger than 64 KiB"
+            bracketDepth(bytes) > MessageContracts.MAX_SCHEMA_DEPTH -> "schema document is nested deeper than 100 levels"
+            else -> null
+        }
+        if (reason != null) invalid("$label: $reason")
+        val text = try {
+            Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(bytes.asReadOnlyByteBuffer()).toString()
+        } catch (e: java.nio.charset.CharacterCodingException) {
+            invalid("$label: schema document is not valid JSON")
+        }
+        val canonical = try {
+            MessageContracts.canonical(text)
+        } catch (e: IllegalArgumentException) {
+            invalid("$label: schema document is not valid JSON")
+        }
+        if (!canonical.startsWith("{")) invalid("$label: schema document's top level is not a JSON object")
+        return canonical
+    }
+
+    /** The deepest nesting of `{` and `[` outside strings. */
+    private fun bracketDepth(bytes: ByteString): Int {
+        var depth = 0
+        var deepest = 0
+        var inString = false
+        var escaped = false
+        for (i in 0 until bytes.size()) {
+            val b = bytes.byteAt(i).toInt().toChar()
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    b == '\\' -> escaped = true
+                    b == '"' -> inString = false
+                }
+                continue
+            }
+            when (b) {
+                '"' -> inString = true
+                '{', '[' -> deepest = maxOf(deepest, ++depth)
+                '}', ']' -> if (depth > 0) depth--
+            }
+        }
+        return deepest
+    }
+
+    /** The real hub's `validated_registration` for the message contracts: kind and schemas, nothing about the lists yet. */
+    private fun validatedContracts(reg: Register): List<LiveContract> = reg.contractsList.map { c ->
+        val label = contractLabel(c.type, maxOf(c.payloadVersion, 1), maxOf(c.responseVersion, 1))
+        if (c.kind != ContractKind.CONTRACT_KIND_COMMAND && c.kind != ContractKind.CONTRACT_KIND_QUERY) {
+            invalid("$label has no kind: a contract is a command or a query")
+        }
+        LiveContract(
+            c.type, c.kind, c.shared, c.subscription, maxOf(c.payloadVersion, 1), maxOf(c.responseVersion, 1),
+            canonicalSchema(c.payloadSchema, label), canonicalSchema(c.responseSchema, label), c.schemaOverride,
+        )
+    }
+
+    private fun validatedEvents(reg: Register): List<LiveEvent> = reg.eventContractsList.map { e ->
+        if (e.type.isEmpty()) invalid("event contract has no type: a consumer must name the event type it registers")
+        val version = maxOf(e.payloadVersion, 1)
+        LiveEvent(e.type, version, canonicalSchema(e.payloadSchema, eventLabel(e.type, version)), e.schemaOverride)
+    }
+
+    /**
+     * The real hub's contract rules of `register_contracts`, against the live contracts of the other sessions and this one: exactly one
+     * contract per handled type, none for another type, the flags agreeing with the lists, no event type twice and no live contract with
+     * another schema. Guarded by [lock].
+     */
+    private fun checkContracts(
+        session: Session, reg: Register, exclusive: Set<String>, shared: Set<String>, subscriptions: Set<String>,
+        contracts: List<LiveContract>, events: List<LiveEvent>,
+    ) {
+        val commands = reg.commandTypesList.toSet()
+        val contracted = HashSet<String>()
+        for (c in contracts) {
+            val label = contractLabel(c.type, c.payloadVersion, c.responseVersion)
+            if (c.type !in exclusive && c.type !in shared) invalid("$label names a type that is not declared as a command or query")
+            val command = c.type in commands
+            if ((c.kind == ContractKind.CONTRACT_KIND_COMMAND) != command || c.shared != (c.type in shared) || c.subscription != (c.type in subscriptions)) {
+                invalid("$label disagrees with its declared kind, shared or subscription flag")
+            }
+            if (!contracted.add(c.type)) invalid("$label is declared more than once: a type has one contract")
+        }
+        (exclusive + shared).firstOrNull { it !in contracted }?.let { type ->
+            invalid(
+                "type $type is declared without a contract; this hub's catalogue requires one contract per handled type " +
+                    "(upgrade the library or set SNODRA_SERVER_CATALOG=off)",
+            )
+        }
+        val live = sessions.filter { it.registered }
+        for (c in contracts) {
+            val clash = live.any { other ->
+                other.contracts.any {
+                    it.type == c.type && it.payloadVersion == c.payloadVersion && it.responseVersion == c.responseVersion &&
+                        (it.payloadSchema != c.payloadSchema || it.responseSchema != c.responseSchema)
+                }
+            }
+            if (clash) {
+                throw Status.FAILED_PRECONDITION.withDescription(
+                    "${contractLabel(c.type, c.payloadVersion, c.responseVersion)} already has a live definition with a different schema; " +
+                        "a changed schema needs a new version",
+                ).asException()
+            }
+        }
+        val seen = HashSet<String>()
+        for (e in events) {
+            val label = eventLabel(e.type, e.payloadVersion)
+            if (!seen.add(e.type)) invalid("$label is declared more than once: an event type has one contract")
+            if (live.any { other -> other.events.any { it.type == e.type && it.payloadVersion == e.payloadVersion && it.payloadSchema != e.payloadSchema } }) {
+                throw Status.FAILED_PRECONDITION.withDescription(
+                    "$label already has a live definition with a different schema; a changed schema needs a new version",
+                ).asException()
+            }
+        }
     }
 
     /** The real hub's `reevaluate_sessions`: re-judges every registered session against [acl], closing the denied ones in `enforce`. */
@@ -1466,3 +1657,32 @@ class HubAuth(val mode: AuthMode, val tokens: Map<String, AclEntry> = emptyMap()
 
 /** An access-control violation seen by an [InProcessHub]: [code] is the gRPC status or error code, [enforced] false when only recorded. */
 data class AuthViolation(val instanceId: String, val code: io.grpc.Status.Code, val message: String, val enforced: Boolean, val atNanos: Long)
+
+/**
+ * One live command or query contract of an [InProcessHub] (see [InProcessHub.contracts]): the type, whether it is a command (else a query),
+ * the `shared` and `subscription` flags, the versions, both schemas in canonical form, whether the first instance declared an override,
+ * and the services and instances serving it, sorted.
+ */
+data class HubContract(
+    val type: String,
+    val command: Boolean,
+    val shared: Boolean,
+    val subscription: Boolean,
+    val payloadVersion: Int,
+    val responseVersion: Int,
+    val payloadSchema: String,
+    val responseSchema: String,
+    val schemaOverride: Boolean,
+    val services: Set<String>,
+    val instances: Set<String>,
+)
+
+/** One live event contract of an [InProcessHub] (see [InProcessHub.eventContracts]); the schema is canonical. */
+data class HubEventContract(
+    val type: String,
+    val payloadVersion: Int,
+    val payloadSchema: String,
+    val schemaOverride: Boolean,
+    val services: Set<String>,
+    val instances: Set<String>,
+)

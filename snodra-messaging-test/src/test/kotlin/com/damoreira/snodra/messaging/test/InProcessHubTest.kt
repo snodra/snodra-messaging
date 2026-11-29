@@ -3,6 +3,9 @@ package com.damoreira.snodra.messaging.test
 import com.google.protobuf.ByteString
 import com.damoreira.snodra.server.v1.Cancel
 import com.damoreira.snodra.server.v1.ClientMessage
+import com.damoreira.snodra.server.v1.ContractKind
+import com.damoreira.snodra.server.v1.EventContract
+import com.damoreira.snodra.server.v1.MessageContract
 import com.damoreira.snodra.server.v1.Error
 import com.damoreira.snodra.server.v1.Flow
 import com.damoreira.snodra.server.v1.ErrorCode
@@ -956,5 +959,203 @@ class InProcessHubTest {
 
     private companion object {
         const val TIMEOUT_MS = 5_000L
+    }
+
+    // --- message contracts ---
+
+    private fun contract(
+        type: String,
+        kind: ContractKind = ContractKind.CONTRACT_KIND_COMMAND,
+        shared: Boolean = false,
+        subscription: Boolean = false,
+        payload: String = """{"type":"object"}""",
+        response: String = """{"type":"object"}""",
+        payloadVersion: Int = 1,
+        responseVersion: Int = 1,
+    ): MessageContract = MessageContract.newBuilder().setType(type).setKind(kind).setShared(shared).setSubscription(subscription)
+        .setPayloadVersion(payloadVersion).setResponseVersion(responseVersion)
+        .setPayloadSchema(ByteString.copyFromUtf8(payload)).setResponseSchema(ByteString.copyFromUtf8(response)).build()
+
+    private fun eventContract(type: String, schema: String = """{"type":"object"}""", version: Int = 1) =
+        EventContract.newBuilder().setType(type).setPayloadVersion(version).setPayloadSchema(ByteString.copyFromUtf8(schema)).build()
+
+    private fun RawClient.registerWith(
+        service: String,
+        instance: String,
+        commands: List<String> = emptyList(),
+        queries: List<String> = emptyList(),
+        shared: List<String> = emptyList(),
+        subscriptions: List<String> = emptyList(),
+        contracts: List<MessageContract> = emptyList(),
+        events: List<EventContract> = emptyList(),
+    ) = send(
+        ClientMessage.newBuilder().setRegister(
+            Register.newBuilder().setServiceName(service).setInstanceId(instance).addAllCommandTypes(commands).addAllQueryTypes(queries)
+                .addAllSharedQueryTypes(shared).addAllSubscriptionQueryTypes(subscriptions).addAllContracts(contracts).addAllEventContracts(events)
+                .setInitialPermits(10),
+        ).build(),
+    )
+
+    private suspend fun RawClient.refusedWith(code: Status.Code, containing: String): StatusException {
+        val failure = assertIs<StatusException>(awaitEnd())
+        assertEquals(code, failure.status.code, failure.status.description)
+        assertTrue(containing in failure.status.description!!, failure.status.description)
+        return failure
+    }
+
+    @Test
+    fun `a Register is not asked for contracts while the catalogue is off`() = runBlocking<Unit> {
+        val client = RawClient()
+        client.registerWith("svc-a", "a-1", commands = listOf("test.Ping"))
+        assertTrue(client.next().hasRegisterAck())
+        assertEquals(emptyList(), hub.contracts())
+    }
+
+    @Test
+    fun `a missing contract is INVALID_ARGUMENT`() = runBlocking<Unit> {
+        hub.catalog = true
+        val client = RawClient().also { it.registerWith("svc-a", "a-1", commands = listOf("test.Ping")) }
+        client.refusedWith(Status.Code.INVALID_ARGUMENT, "type test.Ping is declared without a contract")
+        assertEquals(emptySet(), hub.registeredTypes())
+    }
+
+    @Test
+    fun `a contract for an unlisted type, a second contract for one type and a disagreeing flag are INVALID_ARGUMENT`() = runBlocking<Unit> {
+        hub.catalog = true
+        RawClient().also { it.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping"), contract("test.Pong"))) }
+            .refusedWith(Status.Code.INVALID_ARGUMENT, "names a type that is not declared")
+        RawClient().also { it.registerWith("svc-a", "a-2", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping"), contract("test.Ping"))) }
+            .refusedWith(Status.Code.INVALID_ARGUMENT, "declared more than once")
+        RawClient().also { it.registerWith("svc-a", "a-3", queries = listOf("test.Get"), contracts = listOf(contract("test.Get"))) }
+            .refusedWith(Status.Code.INVALID_ARGUMENT, "disagrees with its declared kind")
+        RawClient().also { it.registerWith("svc-a", "a-4", shared = listOf("test.Get"), contracts = listOf(contract("test.Get", ContractKind.CONTRACT_KIND_QUERY))) }
+            .refusedWith(Status.Code.INVALID_ARGUMENT, "disagrees with its declared kind, shared or subscription flag")
+        RawClient().also {
+            it.registerWith(
+                "svc-a", "a-5", queries = listOf("test.Watch"), subscriptions = listOf("test.Watch"),
+                contracts = listOf(contract("test.Watch", ContractKind.CONTRACT_KIND_QUERY)),
+            )
+        }.refusedWith(Status.Code.INVALID_ARGUMENT, "disagrees with its declared kind")
+        RawClient().also { it.registerWith("svc-a", "a-6", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", ContractKind.CONTRACT_KIND_UNSPECIFIED))) }
+            .refusedWith(Status.Code.INVALID_ARGUMENT, "has no kind")
+        assertEquals(emptySet(), hub.registeredTypes())
+    }
+
+    @Test
+    fun `a schema that is no object, too large, too deep or not JSON is INVALID_ARGUMENT`() = runBlocking<Unit> {
+        hub.catalog = true
+        fun refuse(instance: String, schema: String) = RawClient().also {
+            it.registerWith("svc-a", instance, commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = schema)))
+        }
+        refuse("a-1", "[1]").refusedWith(Status.Code.INVALID_ARGUMENT, "top level is not a JSON object")
+        refuse("a-2", "{not json").refusedWith(Status.Code.INVALID_ARGUMENT, "not valid JSON")
+        refuse("a-3", """{"a":"${"x".repeat(64 * 1024)}"}""").refusedWith(Status.Code.INVALID_ARGUMENT, "larger than 64 KiB")
+        refuse("a-4", """{"a":${"[".repeat(100)}${"]".repeat(100)}}""").refusedWith(Status.Code.INVALID_ARGUMENT, "deeper than 100 levels")
+        val exact = """{"a":${"[".repeat(99)}${"]".repeat(99)}}"""
+        RawClient().also { it.registerWith("svc-a", "a-5", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = exact))) }.also {
+            assertTrue(it.next().hasRegisterAck(), "100 levels are fine")
+        }
+    }
+
+    @Test
+    fun `an event contract needs a type and names it once`() = runBlocking<Unit> {
+        hub.catalog = true
+        RawClient().also { it.registerWith("svc-a", "a-1", events = listOf(eventContract(""))) }.refusedWith(Status.Code.INVALID_ARGUMENT, "has no type")
+        RawClient().also { it.registerWith("svc-a", "a-2", events = listOf(eventContract("test.Done"), eventContract("test.Done"))) }
+            .refusedWith(Status.Code.INVALID_ARGUMENT, "an event type has one contract")
+        RawClient().also { it.registerWith("svc-a", "a-3", events = listOf(eventContract("test.Done", "[]"))) }
+            .refusedWith(Status.Code.INVALID_ARGUMENT, "top level is not a JSON object")
+    }
+
+    @Test
+    fun `a live conflict is FAILED_PRECONDITION`() = runBlocking<Unit> {
+        hub.catalog = true
+        val first = RawClient().also { it.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"title":"v1"}"""))) }
+        assertTrue(first.next().hasRegisterAck())
+
+        // The same schema in another key order and layout is the same schema, for any service or instance.
+        val same = RawClient().also {
+            it.registerWith("svc-a", "a-2", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = "{ \"title\" :  \"v1\" }")))
+        }
+        assertTrue(same.next().hasRegisterAck())
+
+        val other = RawClient().also { it.registerWith("svc-a", "a-3", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"title":"v2"}"""))) }
+        other.refusedWith(Status.Code.FAILED_PRECONDITION, "test.Ping (payload 1, response 1) already has a live definition with a different schema")
+        // A different response schema is a conflict too; another version is another contract.
+        RawClient().also { it.registerWith("svc-a", "a-4", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"title":"v1"}""", response = """{"x":1}"""))) }
+            .refusedWith(Status.Code.FAILED_PRECONDITION, "a changed schema needs a new version")
+        val newer = RawClient().also { it.registerWith("svc-a", "a-5", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"title":"v2"}""", payloadVersion = 2))) }
+        assertTrue(newer.next().hasRegisterAck())
+        assertEquals(listOf(1 to setOf("a-1", "a-2"), 2 to setOf("a-5")), hub.contracts().map { it.payloadVersion to it.instances })
+    }
+
+    @Test
+    fun `a version of 0 reads as 1`() = runBlocking<Unit> {
+        hub.catalog = true
+        val client = RawClient().also {
+            it.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payloadVersion = 0, responseVersion = 0)))
+        }
+        assertTrue(client.next().hasRegisterAck())
+        assertEquals(listOf(1 to 1), hub.contracts().map { it.payloadVersion to it.responseVersion })
+    }
+
+    @Test
+    fun `an event conflict is FAILED_PRECONDITION too`() = runBlocking<Unit> {
+        hub.catalog = true
+        val first = RawClient().also { it.registerWith("svc-a", "a-1", events = listOf(eventContract("test.Done", """{"title":"v1"}"""))) }
+        assertTrue(first.next().hasRegisterAck())
+        RawClient().also { it.registerWith("svc-b", "b-1", events = listOf(eventContract("test.Done", """{"title":"v2"}"""))) }
+            .refusedWith(Status.Code.FAILED_PRECONDITION, "event test.Done (payload 1) already has a live definition")
+        assertEquals(listOf("test.Done"), hub.eventContracts().map { it.type })
+    }
+
+    @Test
+    fun `contracts are exposed canonically and stripped when the instance leaves, so the version can change`() = runBlocking<Unit> {
+        hub.catalog = true
+        val first = RawClient().also {
+            it.registerWith(
+                "svc-a", "a-1", commands = listOf("test.Ping"), shared = listOf("test.Get"),
+                contracts = listOf(
+                    contract("test.Ping", payload = """{ "b": 1, "a": {"z": 1, "y": 2} }"""),
+                    contract("test.Get", ContractKind.CONTRACT_KIND_QUERY, shared = true),
+                ),
+                events = listOf(eventContract("test.Done", """{"b":1,"a":2}""", version = 3)),
+            )
+        }
+        assertTrue(first.next().hasRegisterAck())
+        val ping = hub.contracts().single { it.type == "test.Ping" }
+        assertEquals("""{"a":{"y":2,"z":1},"b":1}""", ping.payloadSchema)
+        assertTrue(ping.command && !ping.shared && !ping.subscription)
+        assertEquals(setOf("svc-a"), ping.services)
+        assertTrue(hub.contracts().single { it.type == "test.Get" }.shared)
+        assertEquals(listOf("test.Get", "test.Ping"), hub.contracts().map { it.type })
+        val done = hub.eventContracts().single()
+        assertEquals("""{"a":2,"b":1}""" to 3, done.payloadSchema to done.payloadVersion)
+        assertEquals(1, hub.lastRegisterFrom("a-1")!!.eventContractsCount)
+
+        // A later Register of the session replaces its contracts; an empty one strips them.
+        first.registerWith("svc-a", "a-1")
+        withTimeout(TIMEOUT_MS) { while (hub.contracts().isNotEmpty()) kotlinx.coroutines.delay(10) }
+        assertEquals(emptyList(), hub.eventContracts())
+        first.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":1}""")))
+        withTimeout(TIMEOUT_MS) { while (hub.contracts().isEmpty()) kotlinx.coroutines.delay(10) }
+
+        // The stream ends: the contract is stripped, and another schema may take the key.
+        hub.dropInstance("a-1")
+        withTimeout(TIMEOUT_MS) { while (hub.contracts().isNotEmpty()) kotlinx.coroutines.delay(10) }
+        val again = RawClient().also { it.registerWith("svc-a", "a-2", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":2}"""))) }
+        assertTrue(again.next().hasRegisterAck())
+    }
+
+    @Test
+    fun `the replaced contracts of a session do not conflict with themselves`() = runBlocking<Unit> {
+        hub.catalog = true
+        val client = RawClient().also { it.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":1}"""))) }
+        assertTrue(client.next().hasRegisterAck())
+        client.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":1}""")))
+        assertTrue(client.next().hasRegisterAck())
+        // The session's own live contract with another schema at the same version is a conflict, as at the real hub (any instance, this one included).
+        client.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":2}""")))
+        client.refusedWith(Status.Code.FAILED_PRECONDITION, "a changed schema needs a new version")
     }
 }

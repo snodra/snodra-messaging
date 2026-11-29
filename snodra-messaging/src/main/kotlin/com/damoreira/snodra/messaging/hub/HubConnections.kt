@@ -1,6 +1,8 @@
 package com.damoreira.snodra.messaging.hub
 
 import com.damoreira.snodra.server.v1.ErrorCode
+import com.damoreira.snodra.server.v1.EventContract
+import com.damoreira.snodra.server.v1.MessageContract
 import com.damoreira.snodra.server.v1.ProcessorStatus
 import com.damoreira.snodra.server.v1.Reply
 import com.damoreira.snodra.server.v1.ReplyPart
@@ -153,7 +155,14 @@ class HubConnections(
     private val owners = HashMap<String, HubConnection>() // hub id -> the kept connection that answered it first
     private val parked = HashMap<String, String>() // target closed as a duplicate -> the hub id it answered
     private var resolvedTargets: List<String> = emptyList() // latest DNS answer (DNS targets only)
-    private class Types(val commands: Set<String>, val queries: Set<String>, val shared: Set<String>, val subscriptions: Set<String>)
+    private class Types(
+        val commands: Set<String>,
+        val queries: Set<String>,
+        val shared: Set<String>,
+        val subscriptions: Set<String>,
+        val contracts: List<MessageContract>,
+        val events: List<EventContract>,
+    )
     private var types: Types? = null
     private var started = false
     private var stopped = false
@@ -169,8 +178,8 @@ class HubConnections(
     private val latest = MutableStateFlow<HubRejection?>(null)
 
     /**
-     * The newest refusal of this instance's registration by any hub (`ALREADY_EXISTS`, `INVALID_ARGUMENT`, `UNAUTHENTICATED`,
-     * `PERMISSION_DENIED`): set on every refusal, replaced only by a newer one, never cleared by a later acceptance (nor when its
+     * The newest refusal of this instance's registration by any hub (`ALREADY_EXISTS`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION`,
+     * `UNAUTHENTICATED`, `PERMISSION_DENIED`): set on every refusal, replaced only by a newer one, never cleared by a later acceptance (nor when its
      * hub leaves the targets); null while no hub ever refused. "Newer" is the order the refusals were recorded in, never the
      * clock's (a clock stepped back does not hide a later refusal). The client's own check of an expired client certificate sets it
      * too (`UNAUTHENTICATED`, see [HubRejection]). A failure to get an access token is not a hub's refusal and is not kept here
@@ -259,20 +268,22 @@ class HubConnections(
     }
 
     /**
-     * Replaces the announced handler types (see [HubConnection.register]) on every hub; re-sent on every reconnect and to
-     * hubs added later.
+     * Replaces the announced handler types and their contracts (see [HubConnection.register]) on every hub; re-sent on every
+     * reconnect, to hubs added later and to a drained target that comes back.
      */
     fun register(
         commandTypes: Set<String>,
         queryTypes: Set<String>,
         sharedQueryTypes: Set<String> = emptySet(),
         subscriptionQueryTypes: Set<String> = emptySet(),
+        contracts: List<MessageContract> = emptyList(),
+        eventContracts: List<EventContract> = emptyList(),
     ) {
         val connections = synchronized(lock) {
-            types = Types(commandTypes, queryTypes, sharedQueryTypes, subscriptionQueryTypes)
+            types = Types(commandTypes, queryTypes, sharedQueryTypes, subscriptionQueryTypes, contracts, eventContracts)
             active.values.map { it.connection }
         }
-        connections.forEach { it.register(commandTypes, queryTypes, sharedQueryTypes, subscriptionQueryTypes) }
+        connections.forEach { it.register(commandTypes, queryTypes, sharedQueryTypes, subscriptionQueryTypes, contracts, eventContracts) }
     }
 
     /**
@@ -477,7 +488,7 @@ class HubConnections(
                     control = control,
                 )
                 self = connection
-                types?.let { connection.register(it.commands, it.queries, it.shared, it.subscriptions) }
+                types?.let { connection.register(it.commands, it.queries, it.shared, it.subscriptions, it.contracts, it.events) }
                 val watcher = scope.launch(start = CoroutineStart.LAZY) {
                     merge(connection.ack, connection.firstAttemptOver).collect { onHandshake(connection) }
                 }
@@ -489,7 +500,10 @@ class HubConnections(
             log.info("Hub target {} is resolved again; keeping its connection", connection.target)
             val announced = synchronized(lock) { types }
             // Replaces the empty registration it announced while draining.
-            connection.register(announced?.commands.orEmpty(), announced?.queries.orEmpty(), announced?.shared.orEmpty(), announced?.subscriptions.orEmpty())
+            connection.register(
+                announced?.commands.orEmpty(), announced?.queries.orEmpty(), announced?.shared.orEmpty(), announced?.subscriptions.orEmpty(),
+                announced?.contracts.orEmpty(), announced?.events.orEmpty(),
+            )
             onHandshake(connection) // dedupe and the live hubs, as for a fresh handshake
         }
         // Every new target is counted before any of them opens a stream, so each gets its share of the permits.

@@ -137,6 +137,26 @@ class SagaAutoConfigurationTest {
         }
     }
 
+    @Test fun `a saga's event type is declared as an event contract on the hub`() {
+        val hub = InProcessHub().apply { catalog = true }.start()
+        try {
+            runner.withUserConfiguration(SagaScanConfig::class.java)
+                .withPropertyValues("snodra.messaging.hub.enabled=true", "snodra.messaging.hub.address=ignored:1")
+                .withBean("snodraHubChannelFactory", com.damoreira.snodra.messaging.hub.HubChannelFactory::class.java, { com.damoreira.snodra.messaging.hub.HubChannelFactory { hub.channel() } })
+                .run { context ->
+                    assertEquals(null, context.startupFailure)
+                    val instance = context.getBean(com.damoreira.snodra.messaging.hub.HubConnections::class.java).instanceId
+                    org.awaitility.kotlin.await.atMost(Duration.ofSeconds(5)).until { hub.lastRegisterFrom(instance)?.eventContractsCount == 1 }
+                    val event = hub.lastRegisterFrom(instance)!!.eventContractsList.single()
+                    assertEquals("scan.Started", event.type)
+                    assertEquals(1, event.payloadVersion)
+                    assertTrue("orderId" in event.payloadSchema.toStringUtf8(), event.payloadSchema.toStringUtf8())
+                }
+        } finally {
+            hub.close()
+        }
+    }
+
     @Test fun `sagas enabled false disables them`() {
         runner.withUserConfiguration(SagaScanConfig::class.java).withPropertyValues("snodra.messaging.sagas.enabled=false").run { context ->
             assertEquals(null, context.startupFailure)
