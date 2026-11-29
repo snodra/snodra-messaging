@@ -8,7 +8,7 @@ sealed class MessagingException(message: String, cause: Throwable? = null) : Run
  * that: with the schema catalogue on, a request for a version nobody serves is answered with the versions that are live
  * (`no handler for orders.PlaceOrder (payload 1, response 1); live: (payload 2, response 2)`), and the message then carries it.
  */
-class NoHandlerException(val type: String, val detail: String? = null) :
+class NoHandlerException @JvmOverloads constructor(val type: String, val detail: String? = null) :
     MessagingException("No handler registered for '$type'" + (detail?.let { ": $it" } ?: ""))
 
 /** The reply did not arrive within the configured timeout (hub error code TIMEOUT). */

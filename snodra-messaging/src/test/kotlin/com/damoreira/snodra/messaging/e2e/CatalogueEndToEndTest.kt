@@ -195,18 +195,20 @@ class CatalogueEndToEndTest {
         assertTrue("\"express\"" !in entries.single().payloadSchema.toStringUtf8())
     }
 
-    @Test fun `an event consumer's contract is declared and listed on the hub`() = runBlocking {
+    @Test fun `an event consumer's contract is declared and the hub lists it with its version, service and schema`() = runBlocking {
         val hub = hub()
         start(connect(hub, "cat-shipping", CatShippedConsumer()))
-        val (_, declared) = contractsOf(HandlerRegistry(resolver).also { r -> r.register(CatShippedConsumer()) }, emptyList(), contracts)
-        val event = declared.single()
-        assertEquals("cat.Shipped" to 3, event.type to event.payloadVersion)
-        assertEquals(MessageContracts.canonical(contracts.payload(CatShipped::class).schema), MessageContracts.canonical(event.payloadSchema.toStringUtf8()))
-        // Events are not part of the Catalog service: the hub lists the consumer's service for the type on its HTTP API.
+        // Events are not part of the Catalog service: the hub lists them on its HTTP API.
         val body = java.net.URI("http://${hub.host}:${hub.getMappedPort(7001)}/api/v1/catalog").toURL().readText()
-        assertTrue("\"cat.Shipped\"" in body, body)
-        assertTrue("cat-shipping" in body, body)
-        assertTrue("\"version\":3" in body.replace(" ", "") || "\"payloadVersion\":3" in body.replace(" ", ""), body)
+        val events = codec.mapper.readTree(body).path("events").filter { it.path("type").asString() == "cat.Shipped" }
+        val event = events.single()
+        assertEquals(3, event.path("version").asInt(), body)
+        val services = event.path("services").iterator().asSequence().map { it.asString("") }.toList()
+        assertEquals(listOf("cat-shipping"), services, body)
+        val schema = event.path("schema")
+        val listed = if (schema.isString) schema.asString() else codec.mapper.writeValueAsString(schema)
+        assertEquals(MessageContracts.canonical(contracts.payload(CatShipped::class).schema), MessageContracts.canonical(listed), "the hub keeps the generated schema")
+        assertEquals(false, event.path("schemaOverride").asBoolean(), body)
     }
 
     @Test fun `a request for a version nobody serves is NO_HANDLER naming the live versions`() = runBlocking {
