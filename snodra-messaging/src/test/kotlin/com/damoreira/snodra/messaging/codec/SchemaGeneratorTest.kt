@@ -91,6 +91,17 @@ data class SchemaPaged(val page: SchemaPage<SchemaOrderPlaced>) : Command<Unit>
 @MessageType("fixtures.Anything")
 data class SchemaAnything(val value: JsonNode) : Command<Unit>
 
+abstract class SchemaAnyJson(@get:com.fasterxml.jackson.annotation.JsonValue val json: JsonNode)
+
+@MessageType("fixtures.AnyDocument")
+class SchemaAnyDocument @com.fasterxml.jackson.annotation.JsonCreator(mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DELEGATING) constructor(json: JsonNode) :
+    SchemaAnyJson(json), Command<JsonNode>
+
+@MessageType("fixtures.TextDocument")
+class SchemaTextDocument @com.fasterxml.jackson.annotation.JsonCreator(mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DELEGATING) constructor(
+    @get:com.fasterxml.jackson.annotation.JsonValue val text: String,
+) : Command<Unit>
+
 @MessageType("fixtures.Free")
 class SchemaFree : Command<Unit>
 
@@ -408,6 +419,17 @@ class SchemaGeneratorTest {
             generator.schemaOf(typeOf<JsonNode>(), "fixtures.Whatever"),
         )
         assertContains(contracts.payload(SchemaAnything::class).schema, """"value":{}""")
+    }
+
+    @Test fun `a class written as any JSON document is the any JSON document, not an object`() {
+        val document = contracts.payload(SchemaAnyDocument::class)
+        assertEquals(canon("""{$schema,"title":"fixtures.AnyDocument"}"""), document.schema)
+        assertFalse(document.override)
+        assertEquals(canon("""{$schema,"title":"fixtures.AnyDocument.Response"}"""), contracts.response(SchemaAnyDocument::class).schema)
+    }
+
+    @Test fun `a class written as a string is a string document`() {
+        assertEquals(canon("""{$schema,"title":"fixtures.TextDocument","type":"string"}"""), contracts.payload(SchemaTextDocument::class).schema)
     }
 
     @Test fun `a message without fields is an object without properties`() {

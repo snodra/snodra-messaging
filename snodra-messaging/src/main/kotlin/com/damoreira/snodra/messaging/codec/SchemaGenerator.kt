@@ -2,6 +2,7 @@ package com.damoreira.snodra.messaging.codec
 
 import com.damoreira.snodra.messaging.InvalidContractException
 import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonValue
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -15,7 +16,11 @@ import java.util.UUID
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
 import kotlin.reflect.KTypeParameter
+import kotlin.reflect.KProperty1
+import kotlin.reflect.full.memberFunctions
+import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
+import kotlin.reflect.jvm.javaField
 
 /**
  * Generates the JSON Schema (draft 2020-12) of a message type, in the canonical form the hub stores: object keys
@@ -39,6 +44,7 @@ import kotlin.reflect.full.primaryConstructor
  * | `Map<String, X>` | `{"type":"object","additionalProperties":X}` |
  * | an enum | `{"type":"string","enum":[…]}`: the strings the mapper writes for the constants, in declaration order |
  * | a Kotlin `value class` | the schema of the property it wraps (the mapper writes the wrapped value) |
+ * | a Kotlin class with a `@JsonValue` member | the schema of that member (the mapper writes it instead of the object): a class written as any JSON document is `{}` |
  * | a Kotlin class | `{"type":"object","properties":…,"required":…}` |
  * | `JsonNode`, `Any` | `{}` |
  * | nullable `X` | `{"anyOf":[X,{"type":"null"}]}` |
@@ -158,6 +164,12 @@ class SchemaGenerator(
         var target = start
         while (true) {
             val klass = target.klass ?: return target
+            jsonValueTypeOf(klass)?.let { member ->
+                val env = klass.typeParameters.mapIndexed { index, parameter -> parameter to (target.args.getOrNull(index) ?: ANY) }.toMap()
+                val inner = ref(member, env)
+                target = inner.copy(nullable = inner.nullable || target.nullable)
+                continue
+            }
             if (!klass.isValue || klass in INTEGERS || klass == Result::class || isTime(klass) || !isKotlin(klass)) return target
             val constructor = klass.primaryConstructor
                 ?: unsupported(ctx, path, "has the value class ${klass.qualifiedName}, which has no primary constructor to read the wrapped value from")
@@ -165,6 +177,19 @@ class SchemaGenerator(
             val inner = ref(constructor.parameters.single().type, env)
             target = inner.copy(nullable = inner.nullable || target.nullable)
         }
+    }
+
+    /**
+     * The type of the `@JsonValue` member of a Kotlin class that is not an enum: the mapper writes that member instead of the
+     * object, so the class takes its schema (a class written as any JSON document is the any-JSON schema). Null without one.
+     */
+    private fun jsonValueTypeOf(klass: KClass<*>): KType? {
+        if (!isKotlin(klass) || klass.java.isEnum || klass.isValue) return null
+        fun marked(annotations: List<Annotation>) = annotations.any { it is JsonValue && it.value }
+        klass.memberProperties.firstOrNull { property ->
+            marked(property.annotations) || marked(property.getter.annotations) || (property as? KProperty1<*, *>)?.javaField?.isAnnotationPresent(JsonValue::class.java) == true
+        }?.let { return it.returnType }
+        return klass.memberFunctions.firstOrNull { it.parameters.size == 1 && marked(it.annotations) }?.returnType
     }
 
     private fun isKotlin(klass: KClass<*>) = klass.java.isAnnotationPresent(Metadata::class.java)

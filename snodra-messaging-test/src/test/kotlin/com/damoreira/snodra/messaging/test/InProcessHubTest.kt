@@ -1159,4 +1159,23 @@ class InProcessHubTest {
         client.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":2}""")))
         client.refusedWith(Status.Code.FAILED_PRECONDITION, "a changed schema needs a new version")
     }
+    @Test
+    fun `a new stream of a live instance id with a changed schema at the same version is FAILED_PRECONDITION`() = runBlocking<Unit> {
+        hub.catalog = true
+        val old = RawClient().also {
+            it.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":1}""")), events = listOf(eventContract("test.Done", """{"v":1}""")))
+        }
+        assertTrue(old.next().hasRegisterAck())
+
+        RawClient().also { it.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":2}"""))) }
+            .refusedWith(Status.Code.FAILED_PRECONDITION, "test.Ping (payload 1, response 1) already has a live definition with a different schema")
+        RawClient().also { it.registerWith("svc-a", "a-1", events = listOf(eventContract("test.Done", """{"v":2}"""))) }
+            .refusedWith(Status.Code.FAILED_PRECONDITION, "event test.Done (payload 1) already has a live definition with a different schema")
+        // The old stream is untouched by the refusals; the same schema takes over, and a new version is another contract.
+        assertEquals(listOf("""{"v":1}"""), hub.contracts().map { it.payloadSchema })
+        val same = RawClient().also { it.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":1}"""))) }
+        assertTrue(same.next().hasRegisterAck())
+        val newer = RawClient().also { it.registerWith("svc-a", "a-1", commands = listOf("test.Ping"), contracts = listOf(contract("test.Ping", payload = """{"v":2}""", payloadVersion = 2))) }
+        assertTrue(newer.next().hasRegisterAck())
+    }
 }

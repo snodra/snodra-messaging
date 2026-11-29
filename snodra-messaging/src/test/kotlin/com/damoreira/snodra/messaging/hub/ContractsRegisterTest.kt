@@ -23,6 +23,7 @@ import com.damoreira.snodra.messaging.handler.ProcessingGroup
 import com.damoreira.snodra.messaging.handler.QueryHandler
 import com.damoreira.snodra.messaging.saga.EndSaga
 import com.damoreira.snodra.messaging.saga.Saga
+import com.damoreira.snodra.messaging.saga.SagaCommandFailed
 import com.damoreira.snodra.messaging.saga.SagaEventClass
 import com.damoreira.snodra.messaging.saga.SagaEventHandler
 import com.damoreira.snodra.messaging.saga.SagaModelScanner
@@ -158,6 +159,18 @@ class CtTickOneHandler { @EventHandler fun on(event: CtTickOne) = Unit }
 class CtTickTwoHandler { @EventHandler fun on(event: CtTickTwo) = Unit }
 class CtTickWiderHandler { @EventHandler fun on(event: CtTickWider) = Unit }
 class CtTickSameHandler { @EventHandler fun on(event: CtTickSame) = Unit }
+
+class CtFailureHandlers { @EventHandler fun on(event: SagaCommandFailed) = Unit }
+
+@Saga
+class CtFailureSaga {
+    @StartSaga
+    @SagaEventHandler(associationProperty = "orderId")
+    fun on(event: CtSagaStarted) = Unit
+
+    @SagaEventHandler(associationProperty = "sagaId")
+    fun on(event: SagaCommandFailed) = Unit
+}
 
 @Saga
 class CtPaymentSaga {
@@ -323,6 +336,16 @@ class ContractsRegisterTest {
         assertEquals(contracts.payload(CtPaid::class).schema, canonical(paid.payloadSchema))
         assertFalse(paid.schemaOverride)
         assertEquals(listOf("ct.Paid", "ct.SagaStarted", "ct.Shipped"), hub.eventContracts().map { it.type })
+    }
+
+    @Test fun `the saga failure notice is local and never declared as an event contract`() {
+        val stage = SagaRuntime(
+            types = SagaModelScanner(resolver, JsonCodec()).scan(listOf(CtFailureSaga::class)),
+            ports = MemoryMessageStore().sagas, tx = TransactionOperations.withoutTransaction(), codec = JsonCodec(), typeResolver = resolver, beans = { error("no bean $it") },
+        )
+        assertTrue("snodra.SagaCommandFailed" in stage.eventTypes(), "the saga does handle the notice")
+        val (_, events) = contractsOf(registryOf(CtFailureHandlers(), CtShippingProjection()), listOf(stage), contracts)
+        assertEquals(listOf("ct.Paid", "ct.SagaStarted", "ct.Shipped"), events.map { it.type })
     }
 
     @Test fun `a service that only publishes an event type declares nothing for it`() {

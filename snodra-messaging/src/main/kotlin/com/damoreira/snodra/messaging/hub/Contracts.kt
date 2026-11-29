@@ -5,6 +5,7 @@ import com.damoreira.snodra.messaging.codec.MessageContracts
 import com.damoreira.snodra.messaging.handler.HandlerKind
 import com.damoreira.snodra.messaging.handler.HandlerMethod
 import com.damoreira.snodra.messaging.handler.HandlerRegistry
+import com.damoreira.snodra.messaging.saga.SagaCommandFailed
 import com.damoreira.snodra.messaging.saga.SagaStage
 import com.damoreira.snodra.server.v1.ContractKind
 import com.damoreira.snodra.server.v1.EventContract
@@ -58,7 +59,8 @@ fun declaredBy(handlers: List<HandlerMethod>, sagas: List<SagaStage>, contracts:
  *
  * A message contract carries the kind and the shared and subscription flags of the list its type is announced in, the versions and
  * schemas of [MessageContracts.payload] and [MessageContracts.response], and `schema_override` when either schema is a checked-in
- * one. An event contract takes its version and schema from the event class of the handler; two handlers of one event type that
+ * one. The saga failure notice [SagaCommandFailed] is local to the instance (dispatched, never published): it has no event contract.
+ * An event contract takes its version and schema from the event class of the handler; two handlers of one event type that
  * disagree on either fail with an [InvalidContractException] naming the type and both handlers.
  *
  * @throws InvalidContractException when a schema cannot be generated or breaks the hub's limits, a version is below 1, a handler
@@ -105,7 +107,8 @@ private class Consumer(val label: String, val klass: KClass<*>)
 
 private fun eventContracts(handlers: List<HandlerMethod>, sagas: List<SagaStage>, contracts: MessageContracts): List<EventContract> {
     val consumers = sortedMapOf<String, MutableList<Consumer>>()
-    for (handler in handlers.filter { it.kind == HandlerKind.EVENT }) {
+    // The saga failure notice is dispatched inside the instance and never published: the hub has nothing to catalogue for it.
+    for (handler in handlers.filter { it.kind == HandlerKind.EVENT && it.messageClass != SagaCommandFailed::class }) {
         consumers.getOrPut(handler.typeName) { mutableListOf() } += Consumer(handler.label, handler.messageClass)
     }
     for (stage in sagas) {
@@ -117,7 +120,7 @@ private fun eventContracts(handlers: List<HandlerMethod>, sagas: List<SagaStage>
             )
         }
         for ((type, list) in classes) {
-            list.forEach { consumers.getOrPut(type) { mutableListOf() } += Consumer("saga ${it.saga}.${it.handler}", it.klass) }
+            list.filter { it.klass != SagaCommandFailed::class }.forEach { consumers.getOrPut(type) { mutableListOf() } += Consumer("saga ${it.saga}.${it.handler}", it.klass) }
         }
     }
     return consumers.map { (type, list) ->
