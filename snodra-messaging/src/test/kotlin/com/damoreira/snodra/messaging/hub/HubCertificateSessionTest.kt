@@ -55,7 +55,7 @@ import kotlin.test.assertTrue
  */
 class HubCertificateSessionTest {
     @TempDir lateinit var dir: Path
-    private val hub = InProcessHub().start()
+    private val hub = InProcessHub().apply { catalog = false }.start()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connections = mutableListOf<HubConnection>()
     private val wait = Duration.ofSeconds(5)

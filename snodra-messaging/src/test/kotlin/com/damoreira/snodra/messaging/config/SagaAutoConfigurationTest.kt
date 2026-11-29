@@ -138,7 +138,7 @@ class SagaAutoConfigurationTest {
     }
 
     @Test fun `a saga's event type is declared as an event contract on the hub`() {
-        val hub = InProcessHub().apply { catalog = true }.start()
+        val hub = InProcessHub().start()
         try {
             runner.withUserConfiguration(SagaScanConfig::class.java)
                 .withPropertyValues("snodra.messaging.hub.enabled=true", "snodra.messaging.hub.address=ignored:1")

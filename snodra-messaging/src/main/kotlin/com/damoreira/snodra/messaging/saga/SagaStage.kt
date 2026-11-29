@@ -20,7 +20,8 @@ interface SagaStage {
 
     /**
      * The class every [eventTypes] entry decodes to, per handler: the hub catalogue declares each consumed event type with the
-     * version and schema of its class. A stage that lists event types lists their classes here too.
+     * version and schema of its class. **Required** when [eventTypes] is not empty: it must have an entry for every event type
+     * listed there, or the service fails its startup naming the type (no contract can be declared for a type whose class is unknown).
      */
     fun eventClasses(): Map<String, List<SagaEventClass>> = emptyMap()
 

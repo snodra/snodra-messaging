@@ -57,8 +57,8 @@ import kotlin.test.assertTrue
  */
 class HubCertificateRotationTest {
     @TempDir lateinit var dir: Path
-    private val a = InProcessHub().start()
-    private val b = InProcessHub().start()
+    private val a = InProcessHub().apply { catalog = false }.start()
+    private val b = InProcessHub().apply { catalog = false }.start()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val clients = mutableListOf<HubConnections>()
     private val wait = Duration.ofSeconds(10)

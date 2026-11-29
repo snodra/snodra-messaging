@@ -151,7 +151,7 @@ import java.util.concurrent.TimeUnit
  * checked (the double does not know the issuer's keys): the real hub image covers them. A `ClientMessage.credentials` is recorded ([credentialsSeenFrom]) and judged like a `Register`'s against the session's own service (an invalid one or one for
  * another service closes the stream in `enforce`); [jwtsSeenFrom] lists the JWTs of the `Register`s.
  *
- * Message contracts: with [catalog] on (it is off by default: the raw registrations of most tests declare none), every `Register` is
+ * Message contracts: with [catalog] on (the default, as the real hub's), every `Register` is
  * judged as the real hub with its catalogue on judges it: each type of `command_types`, `query_types` and `shared_query_types`
  * has exactly one `MessageContract` and no contract names another type, its kind and its `shared` and `subscription` flags agree with
  * the lists, a schema is a UTF-8 JSON object of at most 64 KiB nested at most 100 levels, an event contract names its type once
@@ -176,12 +176,12 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
     var replyTimeout: Duration = Duration.ofSeconds(5)
 
     /**
-     * True: the hub judges and keeps contracts like the real hub with its catalogue on (`SNODRA_SERVER_CATALOG=on`, its default), so a
-     * handled type without a contract is refused. False (the default here): contracts are ignored and nothing is required of a
-     * `Register`.
+     * True (the default, as the real hub with `SNODRA_SERVER_CATALOG=on`): the hub judges and keeps contracts, so a handled type
+     * without a contract is refused with `INVALID_ARGUMENT`. False: contracts are ignored and nothing is required of a `Register`,
+     * as on a hub whose catalogue is off; use it for tests that send raw `Register`s without contracts.
      */
     @Volatile
-    var catalog: Boolean = false
+    var catalog: Boolean = true
 
     /** Set false to stop echoing heartbeats (still counted), simulating a hub that silently stopped answering. */
     @Volatile

@@ -40,7 +40,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class InProcessHubTest {
-    private val hub = InProcessHub().start()
+    private val hub = InProcessHub().apply { catalog = false }.start()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @AfterEach
@@ -1005,6 +1005,7 @@ class InProcessHubTest {
 
     @Test
     fun `a Register is not asked for contracts while the catalogue is off`() = runBlocking<Unit> {
+        hub.catalog = false
         val client = RawClient()
         client.registerWith("svc-a", "a-1", commands = listOf("test.Ping"))
         assertTrue(client.next().hasRegisterAck())

@@ -57,7 +57,7 @@ class HubConnectionsTest {
         hubs.forEach { it.close() }
     }
 
-    private fun hub(configure: InProcessHub.() -> Unit = {}): InProcessHub = InProcessHub().apply(configure).start().also { hubs += it }
+    private fun hub(configure: InProcessHub.() -> Unit = {}): InProcessHub = InProcessHub().apply { catalog = false }.apply(configure).start().also { hubs += it }
 
     private fun client(
         targets: List<String>,
@@ -240,7 +240,7 @@ class HubConnectionsTest {
         assertEquals(8, a.permitsAvailable("x")) // the grant raised the cap (InProcessHub caps permits like snodra-server)
 
         // N 1 -> 2: the returning hub gets ceil(8/2) = 4 fresh; the survivor keeps its 8.
-        val back = InProcessHub(b.name).start().also { hubs += it }
+        val back = InProcessHub(b.name).apply { catalog = false }.start().also { hubs += it }
         eventually(5_000) { x.liveHubIds().size == 2 }
         assertEquals(4, back.lastRegisterFrom("x")!!.initialPermits)
         assertEquals(4, back.permitsAvailable("x"))

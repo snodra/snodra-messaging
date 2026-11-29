@@ -23,10 +23,10 @@ import com.damoreira.snodra.messaging.hub.HubSettings
 import com.damoreira.snodra.messaging.hub.HubTargets
 import com.damoreira.snodra.messaging.hub.InboundRequestDispatcher
 import com.damoreira.snodra.messaging.hub.SubscriptionRegistry
-import com.damoreira.snodra.messaging.hub.contractsOf
+import com.damoreira.snodra.messaging.hub.Declared
+import com.damoreira.snodra.messaging.hub.declaredBy
+import com.damoreira.snodra.messaging.handler.HandlerMethod
 import com.damoreira.snodra.messaging.saga.SagaStage
-import com.damoreira.snodra.server.v1.EventContract
-import com.damoreira.snodra.server.v1.MessageContract
 import com.damoreira.snodra.messaging.events.ProcessorStatusSource
 import com.damoreira.snodra.messaging.metrics.MessagingMetrics
 import com.damoreira.snodra.messaging.metrics.NoopMessagingMetrics
@@ -166,7 +166,7 @@ class HubAutoConfiguration {
         val contracts = MessageContracts(typeResolver, SchemaGenerator(typeResolver, codec.mapper), resourceLoader.classLoader ?: HubLifecycle::class.java.classLoader)
         return HubLifecycle(
             connections, registry, scope, handlerDispatcher, subscriptions = subscriptions,
-            declared = { contractsOf(registry, sagaStages.orderedStream().toList(), contracts) },
+            declare = { handlers -> declaredBy(handlers, sagaStages.orderedStream().toList(), contracts) },
         )
     }
 
@@ -334,10 +334,13 @@ class HubAutoConfiguration {
 /**
  * Starts the [connections] after every singleton is initialised (so every handler bean is in the registry), announcing
  * the registry's command, exclusive query and shared query types with the contract of each and of every consumed event
- * type ([declared]), and re-announcing them whenever handlers are added later.
+ * type ([declare], applied to one snapshot of the registry's handlers, so the lists and the contracts always agree), and
+ * re-announcing them whenever handlers are added later.
  *
  * The contracts are computed before the first announce and before any connection opens: a schema that cannot be generated, a
- * version below 1 or two handlers of one event type that disagree fail the startup there, naming the type.
+ * version below 1 or two handlers of one event type that disagree fail the startup there, naming the type. After the start the
+ * same check runs on the handlers of a bean about to be added ([HandlerRegistry.beforeAdd]), so a bean whose contract is invalid
+ * fails its own creation and leaves nothing of it registered, announced or declared.
  *
  * Phase [PHASE] is below the web server's start/stop phase (`WebServerApplicationContext.START_STOP_LIFECYCLE_PHASE`,
  * `DEFAULT_PHASE - 2048` in Boot 4.1), so the hub connection starts before the server accepts traffic and stops only
@@ -355,7 +358,7 @@ class HubLifecycle(
     private val handlerDispatcher: ExecutorCoroutineDispatcher? = null,
     private val drainTimeout: Duration = Duration.ofSeconds(5),
     private val subscriptions: SubscriptionRegistry? = null,
-    private val declared: () -> Pair<List<MessageContract>, List<EventContract>> = { emptyList<MessageContract>() to emptyList() },
+    private val declare: (List<HandlerMethod>) -> Declared = Declared::listsOf,
 ) : SmartLifecycle {
     private val log = LoggerFactory.getLogger(HubLifecycle::class.java)
     @Volatile private var running = false
@@ -363,16 +366,18 @@ class HubLifecycle(
     @Synchronized
     override fun start() {
         if (running) return
-        val contracts = try {
-            declared()
+        val declared = try {
+            declare(registry.handlers())
         } catch (e: RuntimeException) {
             scope.cancel() // nothing was started: no connection is opened, nothing is announced
             handlerDispatcher?.close()
             throw e
         }
         running = true // before the first announce: announce() is a no-op once stopped
-        announce(contracts)
-        registry.onChange { if (running) announce(declared()) }
+        announce(declared)
+        // A handler added later is checked with everything registered already; a bad one is refused before it is added.
+        registry.beforeAdd { added -> declare(registry.handlers() + added) }
+        registry.onChange { if (running) announce(declare(registry.handlers())) }
         connections.start()
     }
 
@@ -401,11 +406,11 @@ class HubLifecycle(
     override fun isRunning(): Boolean = running
     override fun getPhase(): Int = PHASE
 
-    private fun announce(contracts: Pair<List<MessageContract>, List<EventContract>>) {
+    private fun announce(declared: Declared) {
         if (running) {
             connections.register(
-                registry.commandTypes(), registry.exclusiveQueryTypes(), registry.sharedQueryTypes(), registry.subscriptionQueryTypes(),
-                contracts.first, contracts.second,
+                declared.commandTypes, declared.exclusiveQueryTypes, declared.sharedQueryTypes, declared.subscriptionQueryTypes,
+                declared.contracts, declared.eventContracts,
             )
         }
     }

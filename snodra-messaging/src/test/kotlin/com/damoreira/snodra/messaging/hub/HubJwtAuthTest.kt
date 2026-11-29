@@ -39,8 +39,8 @@ import kotlin.test.assertTrue
 /** The client side: the access token in `Register`, shared by every connection, and pushed to live streams as `ClientMessage.credentials`. */
 class HubJwtAuthTest {
     private val oauth = TestOAuth2Server()
-    private val hubA = InProcessHub().start()
-    private val hubB = InProcessHub().start()
+    private val hubA = InProcessHub().apply { catalog = false }.start()
+    private val hubB = InProcessHub().apply { catalog = false }.start()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connections = mutableListOf<HubConnection>()
     private val wait = Duration.ofSeconds(10)

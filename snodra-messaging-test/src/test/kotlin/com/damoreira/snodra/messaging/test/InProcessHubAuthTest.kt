@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 
 /** The `auth` knob of [InProcessHub]: the real hub's closes and request refusals, per mode. */
 class InProcessHubAuthTest {
-    private val hub = InProcessHub().start()
+    private val hub = InProcessHub().apply { catalog = false }.start()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val billing = "billing-" + UUID.randomUUID()
     private val orders = "orders-" + UUID.randomUUID()

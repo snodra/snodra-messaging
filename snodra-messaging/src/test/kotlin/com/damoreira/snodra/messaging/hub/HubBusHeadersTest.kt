@@ -48,7 +48,7 @@ class ContextCapturingHandlers {
 }
 
 class HubBusHeadersTest {
-    private val hub = InProcessHub().start()
+    private val hub = InProcessHub().apply { catalog = false }.start()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connections = mutableListOf<HubConnection>()
     private val codec = JsonCodec()

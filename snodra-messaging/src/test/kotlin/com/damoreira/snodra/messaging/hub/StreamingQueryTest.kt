@@ -146,7 +146,7 @@ class StreamingQueryTest {
         hubs.forEach { it.close() }
     }
 
-    private fun hub(configure: InProcessHub.() -> Unit = {}) = InProcessHub().apply(configure).start().also { hubs += it }
+    private fun hub(configure: InProcessHub.() -> Unit = {}) = InProcessHub().apply { catalog = false }.apply(configure).start().also { hubs += it }
 
     private fun connection(
         instanceId: String,

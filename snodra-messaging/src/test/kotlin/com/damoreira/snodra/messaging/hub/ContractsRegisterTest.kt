@@ -14,6 +14,7 @@ import com.damoreira.snodra.messaging.codec.MessageTypeResolver
 import com.damoreira.snodra.messaging.codec.SchemaGenerator
 import com.damoreira.snodra.messaging.config.HubAutoConfiguration
 import com.damoreira.snodra.messaging.config.HubLifecycle
+import com.damoreira.snodra.messaging.handler.HandlerMethod
 import com.damoreira.snodra.messaging.config.SnodraMessagingAutoConfiguration
 import com.damoreira.snodra.messaging.handler.CommandHandler
 import com.damoreira.snodra.messaging.handler.EventHandler
@@ -148,6 +149,11 @@ class CtAuditProjection {
     @EventHandler fun on(event: CtPaid) = Unit
 }
 
+class CtLateHandler { @CommandHandler fun handle(command: CtLate) = Unit }
+
+@MessageType("ct.Late")
+data class CtLate(val id: String) : Command<Unit>
+
 class CtTickOneHandler { @EventHandler fun on(event: CtTickOne) = Unit }
 class CtTickTwoHandler { @EventHandler fun on(event: CtTickTwo) = Unit }
 class CtTickWiderHandler { @EventHandler fun on(event: CtTickWider) = Unit }
@@ -188,7 +194,7 @@ class CtLoopConfig {
 }
 
 class ContractsRegisterTest {
-    private val hub = InProcessHub().apply { catalog = true }.start()
+    private val hub = InProcessHub().start()
     private val extraHubs = mutableListOf<InProcessHub>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connections = mutableListOf<HubConnection>()
@@ -372,7 +378,7 @@ class ContractsRegisterTest {
             channelFactory = HubChannelFactory { dialled.incrementAndGet(); InProcessChannelBuilder.forName(hub.name).build() },
             serviceName = "svc", instanceId = "x", settings = fast, inbound = { Reply.getDefaultInstance() }, scope = scope,
         ).also { clients += it }
-        val lifecycle = HubLifecycle(connectionsOfService, registry, scope, declared = { contractsOf(registry, emptyList(), contracts) })
+        val lifecycle = HubLifecycle(connectionsOfService, registry, scope, declare = { handlers -> declaredBy(handlers, emptyList(), contracts) })
 
         val e = assertFailsWith<InvalidContractException> { lifecycle.start() }
         assertTrue("ct.Loop" in e.message!!, e.message)
@@ -469,8 +475,8 @@ class ContractsRegisterTest {
     }
 
     @Test fun `a revived Register carries the contracts again`() = runBlocking<Unit> {
-        val a = InProcessHub().apply { catalog = true }.start().also { extraHubs += it }
-        val b = InProcessHub().apply { catalog = true }.start().also { extraHubs += it }
+        val a = InProcessHub().start().also { extraHubs += it }
+        val b = InProcessHub().start().also { extraHubs += it }
         val routes = java.util.concurrent.ConcurrentHashMap(mapOf("10.0.0.1:7000" to a.name, "10.0.0.2:7000" to b.name))
         val answer = AtomicReference(listOf("10.0.0.1", "10.0.0.2"))
         val release = CompletableDeferred<Unit>()
@@ -537,6 +543,52 @@ class ContractsRegisterTest {
         val e = assertFailsWith<HubRegistrationRejectedException> { rival.awaitRegistered(wait) }
         assertTrue("FAILED_PRECONDITION" in e.message!! && "different schema" in e.message!!, e.message)
         assertEquals(setOf("a"), hub.connectedInstances())
+    }
+
+
+    @Test fun `a handler added after the start is announced with its contract, from one snapshot`() = runBlocking<Unit> {
+        val registry = registryOf(CtOrderHandlers())
+        val clientConnections = HubConnections(
+            targets = HubTargets.Static(listOf(hub.name)),
+            channelFactory = HubChannelFactory { InProcessChannelBuilder.forName(hub.name).build() },
+            serviceName = "svc", instanceId = "late", settings = fast, inbound = { Reply.getDefaultInstance() }, scope = scope,
+        ).also { clients += it }
+        val lifecycle = HubLifecycle(clientConnections, registry, scope, declare = { handlers -> declaredBy(handlers, emptyList(), contracts) })
+        lifecycle.start()
+        assertTrue(clientConnections.awaitRegistered(wait))
+
+        registry.register(CtLateHandler())
+        withTimeoutBlocking { hub.lastRegisterFrom("late")?.commandTypesList?.contains("ct.Late") == true }
+        val register = hub.lastRegisterFrom("late")!!
+        assertEquals(
+            (register.commandTypesList + register.queryTypesList + register.sharedQueryTypesList).toSet(), register.contractsList.map { it.type }.toSet(),
+            "every listed type has its contract, and nothing else does",
+        )
+        lifecycle.stop()
+    }
+
+    @Test fun `a late handler with an invalid contract is refused before it is added and leaves nothing behind`() = runBlocking<Unit> {
+        val registry = registryOf(CtOrderHandlers())
+        val clientConnections = HubConnections(
+            targets = HubTargets.Static(listOf(hub.name)),
+            channelFactory = HubChannelFactory { InProcessChannelBuilder.forName(hub.name).build() },
+            serviceName = "svc", instanceId = "late-bad", settings = fast, inbound = { Reply.getDefaultInstance() }, scope = scope,
+        ).also { clients += it }
+        val lifecycle = HubLifecycle(clientConnections, registry, scope, declare = { handlers -> declaredBy(handlers, emptyList(), contracts) })
+        lifecycle.start()
+        assertTrue(clientConnections.awaitRegistered(wait))
+        val registrations = hub.registrationsFrom("late-bad")
+        val bean = CtLoopHandler()
+
+        val e = assertFailsWith<InvalidContractException> { registry.register(bean) }
+        assertTrue("ct.Loop" in e.message!!, e.message)
+        assertFalse("ct.Loop" in registry.commandTypes(), "not registered")
+        delay(300)
+        assertEquals(registrations, hub.registrationsFrom("late-bad"), "not announced")
+        assertFalse(hub.lastRegisterFrom("late-bad")!!.commandTypesList.contains("ct.Loop"))
+        // The refused bean was not left marked as registered: registering it again is judged again, not silently skipped.
+        assertFailsWith<InvalidContractException> { registry.register(bean) }
+        lifecycle.stop()
     }
 
     private fun pingContract(schema: String): MessageContract = MessageContract.newBuilder()

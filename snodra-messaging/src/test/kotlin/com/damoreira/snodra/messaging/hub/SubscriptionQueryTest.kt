@@ -147,7 +147,7 @@ class SubscriptionQueryTest {
         hubs.forEach { it.close() }
     }
 
-    private fun hub(configure: InProcessHub.() -> Unit = {}) = InProcessHub().apply(configure).start().also { hubs += it }
+    private fun hub(configure: InProcessHub.() -> Unit = {}) = InProcessHub().apply { catalog = false }.apply(configure).start().also { hubs += it }
 
     /** An instance of [service] serving the handlers of [beans] through the real registry and dispatcher, with its own emitter. */
     private inner class Owner(

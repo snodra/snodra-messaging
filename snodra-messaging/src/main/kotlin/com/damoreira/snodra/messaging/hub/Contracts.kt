@@ -13,6 +13,46 @@ import com.google.protobuf.ByteString
 import kotlin.reflect.KClass
 
 /**
+ * What a `Register` declares, taken from one snapshot of the handlers: the type lists and the contracts of exactly those types.
+ * Built by [declaredBy].
+ */
+class Declared(
+    val commandTypes: Set<String>,
+    val exclusiveQueryTypes: Set<String>,
+    val sharedQueryTypes: Set<String>,
+    val subscriptionQueryTypes: Set<String>,
+    val contracts: List<MessageContract>,
+    val eventContracts: List<EventContract>,
+) {
+    companion object {
+        /** The type lists of [handlers] with no contracts (a hub whose catalogue is off asks for none). */
+        fun listsOf(handlers: List<HandlerMethod>): Declared {
+            val queries = handlers.filter { it.kind == HandlerKind.QUERY }
+            return Declared(
+                commandTypes = handlers.filter { it.kind == HandlerKind.COMMAND }.mapTo(sortedSetOf()) { it.typeName },
+                exclusiveQueryTypes = queries.filter { !it.shared }.mapTo(sortedSetOf()) { it.typeName },
+                sharedQueryTypes = queries.filter { it.shared }.mapTo(sortedSetOf()) { it.typeName },
+                subscriptionQueryTypes = queries.filter { it.subscription }.mapTo(sortedSetOf()) { it.typeName },
+                contracts = emptyList(),
+                eventContracts = emptyList(),
+            )
+        }
+    }
+}
+
+/**
+ * [Declared] for one snapshot of [handlers]: the lists and the contracts of the same handlers, so a handler added meanwhile can
+ * never be in one and not in the other.
+ *
+ * @throws InvalidContractException as [contractsOf]
+ */
+fun declaredBy(handlers: List<HandlerMethod>, sagas: List<SagaStage>, contracts: MessageContracts): Declared {
+    val lists = Declared.listsOf(handlers)
+    val (messages, events) = contractsOf(handlers, sagas, contracts)
+    return Declared(lists.commandTypes, lists.exclusiveQueryTypes, lists.sharedQueryTypes, lists.subscriptionQueryTypes, messages, events)
+}
+
+/**
  * The contracts a `Register` declares: one [MessageContract] per command or query type the [registry] handles (sorted by type
  * name) and one [EventContract] per event type consumed by an event handler or a saga of [sagas] (sorted by type name).
  *
@@ -29,8 +69,14 @@ fun contractsOf(
     registry: HandlerRegistry,
     sagas: List<SagaStage>,
     contracts: MessageContracts,
+): Pair<List<MessageContract>, List<EventContract>> = contractsOf(registry.handlers(), sagas, contracts)
+
+/** [contractsOf] for the snapshot [handlers] (what [HandlerRegistry.handlers] returned), so a caller can build the type lists from the same one. */
+fun contractsOf(
+    handlers: List<HandlerMethod>,
+    sagas: List<SagaStage>,
+    contracts: MessageContracts,
 ): Pair<List<MessageContract>, List<EventContract>> {
-    val handlers = registry.handlers()
     val messages = handlers.filter { it.kind != HandlerKind.EVENT }.sortedBy { it.typeName }.map { messageContract(it, contracts) }
     return messages to eventContracts(handlers, sagas, contracts)
 }
@@ -75,7 +121,14 @@ private fun eventContracts(handlers: List<HandlerMethod>, sagas: List<SagaStage>
         }
     }
     return consumers.map { (type, list) ->
-        val documents = list.map { consumer -> consumer to contracts.payload(consumer.klass) }
+        val documents = list.map { consumer ->
+            val document = try {
+                contracts.payload(consumer.klass)
+            } catch (e: IllegalArgumentException) {
+                throw InvalidContractException("${consumer.label} consumes ${consumer.klass.qualifiedName} for the event type '$type': ${e.message}")
+            }
+            consumer to document
+        }
         val (first, document) = documents.first()
         for ((other, otherDocument) in documents.drop(1)) {
             val sameVersion = otherDocument.version == document.version

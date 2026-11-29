@@ -63,7 +63,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class HubConnectionTest {
-    private var hub = InProcessHub().start()
+    private var hub = InProcessHub().apply { catalog = false }.start()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val connections = mutableListOf<HubConnection>()
     private val virtualThreads = Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher()
@@ -318,7 +318,7 @@ class HubConnectionTest {
 
         hub.close()
         withTimeout(5_000) { conn.connected.first { !it } }
-        hub = InProcessHub(hub.name).start()
+        hub = InProcessHub(hub.name).apply { catalog = false }.start()
 
         withTimeout(5_000) { conn.connected.first { it } }
         assertTrue(conn.awaitRegistered(wait))
@@ -742,7 +742,7 @@ class HubConnectionTest {
         conn.start()
         val answer = async { runCatching { conn.send(request(type = "nobody.Owns")) } }
         delay(500)
-        InProcessHub(lateName).start().use {
+        InProcessHub(lateName).apply { catalog = false }.start().use {
             // Before the fix the wait for a stream was 0 ms: HubUnavailableException at once.
             val result = withTimeout(5_000) { answer.await() }
             val message = result.getOrThrow()
@@ -783,7 +783,7 @@ class HubConnectionTest {
         hub.close()
         withTimeout(5_000) { conn.connected.first { !it } }
         delay(1_500) // many attempts: the backoff reached its maximum
-        hub = InProcessHub(hub.name).start()
+        hub = InProcessHub(hub.name).apply { catalog = false }.start()
         val started = System.nanoTime()
         withTimeout(5_000) { conn.connected.first { it } }
         val elapsed = Duration.ofNanos(System.nanoTime() - started)
