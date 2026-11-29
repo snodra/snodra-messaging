@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * The Kotlin conformance service against the conformance runner (`snodra-conformance`, runner v0.5.0, contract version 2): every check
+ * The Kotlin conformance service against the conformance runner (`snodra-conformance`, runner v0.6.0, contract version 2): every check
  * of level 1 on one real hub with its schema catalogue on (`SNODRA_SERVER_IMAGE`, default `snodra-server:dev`) and the runner's fake hubs, then the two-hub part of
  * `L1-HUBS` on two. Needs Docker and the runner binary: `SNODRA_CONFORMANCE_BIN=/path/to/snodra-conformance ./gradlew
  * :examples:conformance-service:test`; without the binary the test is skipped, saying so.
@@ -26,7 +26,7 @@ class ConformanceLevel1Test {
         assumeTrue(
             runner != null && runner.canExecute(),
             "the conformance runner is not available: set SNODRA_CONFORMANCE_BIN to the snodra-conformance binary " +
-                "(the release archive of snodra/snodra-conformance v0.5.0)",
+                "(the release archive of snodra/snodra-conformance v0.6.0)",
         )
         assumeTrue(SnodraContainers.hubImageAvailable(), "the hub image ${System.getenv("SNODRA_SERVER_IMAGE") ?: "snodra-server:dev"} is not available locally")
         val jar = File(System.getProperty("conformance.jar"))
