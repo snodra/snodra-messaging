@@ -79,6 +79,56 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
       - run: ./gradlew test --no-daemon
 
+  # Level 1 of the conformance runner against the Kotlin service, on a real hub with its schema catalogue
+  # on (ConformanceLevel1Test, which asserts every check passes; without the binary it skips).
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SNODRA_CONFORMANCE_VERSION: v0.5.0
+      SNODRA_SERVER_VERSION: ${{ vars.SNODRA_SERVER_VERSION || '0.8.0' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Fetch the conformance runner
+        run: |
+          archive="snodra-conformance-${SNODRA_CONFORMANCE_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          mkdir -p "$RUNNER_TEMP/runner"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/snodra/snodra-conformance/releases/download/${SNODRA_CONFORMANCE_VERSION}/${archive}"
+          sha256="$(awk -v a="$archive" '$2 == a { print $1 }' scripts/conformance-runner.sha256)"
+          test -n "$sha256"
+          echo "${sha256}  $RUNNER_TEMP/$archive" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/runner"
+          test -x "$RUNNER_TEMP/runner/snodra-conformance"
+          "$RUNNER_TEMP/runner/snodra-conformance" --version
+          echo "SNODRA_CONFORMANCE_BIN=$RUNNER_TEMP/runner/snodra-conformance" >> "$GITHUB_ENV"
+
+      - name: Pull the hub image
+        run: |
+          docker pull "snodra/snodra-server:${SNODRA_SERVER_VERSION}"
+          echo "SNODRA_SERVER_IMAGE=snodra/snodra-server:${SNODRA_SERVER_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Level 1, every check, and the two-hub check
+        run: ./gradlew :examples:conformance-service:test --no-daemon
+
+      - name: The conformance test ran (it skips without the runner)
+        run: |
+          f=examples/conformance-service/build/test-results/test/TEST-com.damoreira.snodra.conformance.ConformanceLevel1Test.xml
+          grep -q 'tests="1" skipped="0" failures="0" errors="0"' "$f" || { echo "ConformanceLevel1Test did not run and pass"; head -3 "$f"; exit 1; }
+
   throughput:
     needs: test
     runs-on: ubuntu-latest
@@ -118,7 +168,7 @@ jobs:
   # The build takes its version from the tag (-Pversion at release time), so a release is a tag on
   # the tested commit: no file holds the version and no release commit is made.
   version:
-    needs: [build, proto-sync, test, throughput, scripts]
+    needs: [build, proto-sync, test, conformance, throughput, scripts]
     # Pushes to main of this repository only: never a fork, a pull request or a run started by hand.
     # There is no release commit to skip, and the tag CI pushes with GITHUB_TOKEN starts no workflow.
     if: >-

@@ -51,6 +51,9 @@ class Handlers(
     @CommandHandler
     fun handle(m: Done) = Unit
 
+    @CommandHandler
+    fun handle(m: Versioned, ctx: MessageContext): VersionedAnswer = VersionedAnswer(env.instance, ctx.headers.toMap())
+
     private suspend fun sleep(payload: JsonNode): JsonNode {
         val ms = payload.path("ms").asLong(0)
         delay(ms)

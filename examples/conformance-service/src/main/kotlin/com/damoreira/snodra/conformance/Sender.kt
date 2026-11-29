@@ -108,6 +108,7 @@ class Sender(private val commands: CommandBus, private val queries: QueryBus) {
             "probe" -> commands.send(Probe(payload), options)
             "missing" -> commands.send(Missing(payload), options)
             "echo" -> commands.send(Echo(payload), options)
+            "versioned" -> commands.send(Versioned(payload), options)
             "probe-query" -> queries.send(ProbeQuery(payload), options)
             "echo-query" -> queries.send(EchoQuery(payload), options)
             "shared-query" -> queries.send(SharedQuery(payload), options)

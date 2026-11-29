@@ -9,8 +9,8 @@ import com.damoreira.snodra.messaging.api.StreamingQuery
 import com.damoreira.snodra.messaging.api.SubscriptionQuery
 import tools.jackson.databind.JsonNode
 
-// The fixed types of the conformance contract (snodra protocol/conformance.md, version 1; their JSON Schemas in
-// protocol/conformance/). Most payloads are any JSON value: such a message is the JSON document itself.
+// The fixed types of the conformance contract (snodra-conformance contract version 2; their JSON Schemas in
+// contract/). Most payloads are any JSON value: such a message is the JSON document itself.
 
 /** A message whose payload is any JSON document, written and read as that document. */
 abstract class AnyJson(@get:JsonValue val json: JsonNode) {
@@ -24,6 +24,17 @@ class Echo @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(json: Js
 
 @MessageType("conformance.EchoQuery")
 class EchoQuery @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(json: JsonNode) : AnyJson(json), Query<JsonNode>
+
+/**
+ * The one type of the service that is not at version 1 (conformance contract 2): its request is at payload version 2 and its
+ * reply, a message type of its own, at response version 3.
+ */
+@MessageType("conformance.Versioned", version = 2)
+class Versioned @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(json: JsonNode) : AnyJson(json), Command<VersionedAnswer>
+
+/** The reply of [Versioned]: its instance and every request header the handler saw. */
+@MessageType("conformance.VersionedAnswer", version = 3)
+data class VersionedAnswer(val instanceId: String, val headers: Map<String, String>)
 
 @MessageType("conformance.Done")
 class Done @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(json: JsonNode) : AnyJson(json), Command<Unit>
