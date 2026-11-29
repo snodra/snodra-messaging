@@ -98,7 +98,7 @@ class DeadLetters(
                     RetryResult.Retried, RetryResult.Duplicate -> retried++
                     is RetryResult.Failed -> { failed++; stopped = true }
                     is RetryResult.Blocked -> { blocked++; stopped = true }
-                    RetryResult.NotRetriable, RetryResult.NotFound, RetryResult.Skipped -> skipped++
+                    RetryResult.NotRetriable, RetryResult.NotFound, is RetryResult.Skipped -> skipped++
                 }
             }
         }
@@ -127,7 +127,7 @@ class DeadLetters(
                 "Dead letter {} of type {} is version {}, processor {} consumes version {}: deleted it without running the handlers",
                 letter.id, type, version, letter.processor, registered,
             )
-            return RetryResult.Skipped
+            return RetryResult.Skipped(version, registered)
         }
         val dedupeId = letter.eventId?.takeIf { it.isNotBlank() } ?: "${letter.source}-${letter.segment}-${letter.position}"
         val ctx = MessageContext(

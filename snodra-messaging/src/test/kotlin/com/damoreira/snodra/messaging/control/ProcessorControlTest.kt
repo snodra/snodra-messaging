@@ -717,6 +717,31 @@ class ProcessorControlTest {
         assertEquals(listOf("d-1", "d-2"), audit.seen.toList())
     }
 
+    @Test fun `a dead letter of another schema version is reported to the hub as Skipped with both versions, and counted by retry-all`() {
+        topic = support.newTopic("snodra.events.ctl", partitions = 1)
+        val a = instance(projection, audit)
+        val letters = DeadLetterFactory(Duration.ofDays(30))
+        fun park(offset: Long, version: String): String {
+            val headers = linkedMapOf("type" to "test.Happened", "id" to "v-$offset", "snodra-schema-version" to version)
+            val letter = letters.letter(
+                "audit", topic, com.damoreira.snodra.messaging.eventstore.Delivery("0", offset.toString(), null, headers, support.codec.encode(Happened("v-$offset", java.time.Instant.EPOCH)), 0L),
+                com.damoreira.snodra.messaging.deadletter.DeadLetterReason.HANDLER_FAILED, com.damoreira.snodra.messaging.deadletter.DeadLetterError("IllegalStateException", "boom"), 2,
+            )
+            runBlocking { support.store.deadLetters.park(letter) }
+            return letter.id
+        }
+        val other = park(50, "7")
+        val skipped = a.ask(request("audit") { deadLetterRetry = DeadLetterRetry.newBuilder().setLetterId(other).build() }).retry
+        assertEquals("Skipped", skipped.result)
+        assertEquals("letter is version 7, the processor consumes version 1", skipped.detail)
+        assertEquals(emptyList(), audit.seen.toList(), "the handler did not run")
+        assertEquals("NotFound", a.ask(request("audit") { deadLetterRetry = DeadLetterRetry.newBuilder().setLetterId(other).build() }).retry.result, "deleted")
+
+        park(51, "8")
+        val all = a.ask(request("audit") { deadLetterRetryAll = DeadLetterRetryAll.getDefaultInstance() }).retryAll
+        assertEquals(listOf(0L, 0L, 0L, 1L), listOf(all.retried, all.failed, all.blocked, all.skipped))
+    }
+
     @Test fun `a late renewal never takes the lock again`() {
         topic = support.newTopic("snodra.events.ctl", partitions = 1)
         val a = instance(projection)

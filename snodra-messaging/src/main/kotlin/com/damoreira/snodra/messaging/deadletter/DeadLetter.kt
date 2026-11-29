@@ -107,9 +107,10 @@ sealed interface RetryResult {
 
     /**
      * The letter's `snodra-schema-version` names another version than the one its processor consumes for the type (the rule of the
-     * consumer, which skips such a record): the letter was deleted, the handlers did not run.
+     * consumer, which skips such a record): the letter was deleted, the handlers did not run. [letterVersion] is the version the
+     * letter names, [consumedVersion] the one the processor consumes for its type.
      */
-    data object Skipped : RetryResult
+    data class Skipped(val letterVersion: Long, val consumedVersion: Int) : RetryResult
 
     /** An INVALID letter cannot be retried, only discarded. */
     data object NotRetriable : RetryResult

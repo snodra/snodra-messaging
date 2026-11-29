@@ -262,7 +262,7 @@ class EventVersionTest {
         val current = park(3, "2")
         val malformed = park(4, "two")
 
-        assertEquals(com.damoreira.snodra.messaging.deadletter.RetryResult.Skipped, admin.retry(other))
+        assertEquals(com.damoreira.snodra.messaging.deadletter.RetryResult.Skipped(letterVersion = 1, consumedVersion = 2), admin.retry(other))
         assertEquals(emptyList(), shipped.seen, "the handlers did not run")
         assertEquals(null, runBlocking { messages.deadLetters.get(other) }, "the letter is deleted")
         assertEquals(com.damoreira.snodra.messaging.deadletter.RetryResult.NotFound, admin.retry(other), "and gone")
