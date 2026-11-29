@@ -324,4 +324,34 @@ class EventVersionTest {
             detach()
         }
     }
+    @Test fun `the skipped-version log holds at most 1024 keys, says so once, and keeps the held ones working`() {
+        val (appender, detach) = logsOf(SkippedVersions::class.java)
+        val log = org.slf4j.LoggerFactory.getLogger(SkippedVersions::class.java)
+        try {
+            val once = SkippedVersions()
+            repeat(SkippedVersions.MAX_KEYS + 500) { once.logOnce(log, "p", "ev.Shipped", it.toLong() + 2, "first skip {}", it) }
+            val firsts = appender.list.filter { it.formattedMessage.startsWith("first skip") }
+            assertEquals(SkippedVersions.MAX_KEYS, firsts.size, "only the first 1024 distinct versions are reported")
+            val notices = appender.list.filter { it.formattedMessage == "too many distinct skipped event versions; further first skips are not reported" }
+            assertEquals(1, notices.size, "one line, not one per dropped key")
+            assertTrue(notices.single().level == ch.qos.logback.classic.Level.INFO)
+            assertEquals(false, once.first("p", "ev.Shipped", 2L), "a held key is known, still not reported twice")
+            assertEquals(false, once.first("p", "ev.Shipped", 99_999L), "a new key after the cap is not added")
+
+            val clock = object : java.time.Clock() {
+                @Volatile var now: java.time.Instant = java.time.Instant.parse("2026-11-29T10:00:00Z")
+                override fun getZone() = java.time.ZoneOffset.UTC
+                override fun withZone(zone: java.time.ZoneId?) = this
+                override fun instant() = now
+            }
+            val every = SkippedVersions(clock)
+            repeat(SkippedVersions.MAX_KEYS + 10) { assertEquals(it < SkippedVersions.MAX_KEYS, every.due("src", "ev.Shipped", it.toLong() + 2)) }
+            assertEquals(false, every.due("src", "ev.Shipped", 2L), "a held key is still rate limited")
+            clock.now = clock.now.plusSeconds(61)
+            assertEquals(true, every.due("src", "ev.Shipped", 2L), "and reports again after the minute")
+            assertEquals(false, every.due("src", "ev.Shipped", 5_000L), "a new key stays dropped")
+        } finally {
+            detach()
+        }
+    }
 }
