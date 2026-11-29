@@ -73,7 +73,7 @@ data class RelaySettings(
  * - A COMMAND entry is sent as raw bytes by wire type name ([RawCommandSender]) with `retry = RetryPolicy.NONE` (the bus's
  *   own retry, when configured, must never stack under the relay's) and the headers `idempotency-key` =
  *   `<sagaId>:<seq>` (the entry's id) and `saga-id`, the two schema version headers the saga recorded with the command (forwarded
- *   unchanged, also from the store after a restart), the entry's routing key and the correlation id of the message that
+ *   unchanged, also from the store after a restart; an absent one reads 1, a present malformed one makes the entry INVALID), the entry's routing key and the correlation id of the message that
  *   caused it, outside any caller identity. It is marked dispatched after the reply, so a crash in between re-sends it
  *   with the same key (an `@IdempotentHandler` adapter then runs its body once).
  * - A send that has no answer within [RelaySettings.sendTimeout] (a local adapter that hangs: a local call has no timeout of
@@ -180,17 +180,21 @@ class SagaDispatchRelay(
     /** Dispatches [entry]; false when this saga's turn must end (the entry waits). */
     private fun dispatch(entry: SagaDispatchDocument): Boolean = when (entry.kind) {
         DispatchKind.EVENT -> {
-            try {
-                tx.executeWithoutResult {
-                    events.publishRaw(
-                        entry.type, entry.routingKey, entry.payload.toByteArray(Charsets.UTF_8), entry.headers[DISPATCH_CORRELATION_HEADER] ?: entry.id,
-                        entry.headers[DISPATCH_TRACEPARENT_HEADER],
-                        SchemaVersionHeaders.readInt(entry.headers, SchemaVersionHeaders.PAYLOAD),
-                    )
-                    markDispatched(entry)
+            val version = SchemaVersionHeaders.readInt(entry.headers, SchemaVersionHeaders.PAYLOAD)
+            if (version == null) {
+                invalidEvent(entry, IllegalArgumentException(malformed(entry, SchemaVersionHeaders.PAYLOAD))) // never published as version 1
+            } else {
+                try {
+                    tx.executeWithoutResult {
+                        events.publishRaw(
+                            entry.type, entry.routingKey, entry.payload.toByteArray(Charsets.UTF_8), entry.headers[DISPATCH_CORRELATION_HEADER] ?: entry.id,
+                            entry.headers[DISPATCH_TRACEPARENT_HEADER], version,
+                        )
+                        markDispatched(entry)
+                    }
+                } catch (e: IllegalArgumentException) {
+                    invalidEvent(entry, e) // the outbox refuses it: retrying cannot change the payload
                 }
-            } catch (e: IllegalArgumentException) {
-                invalidEvent(entry, e) // the outbox refuses it: retrying cannot change the payload
             }
             true
         }
@@ -210,15 +214,23 @@ class SagaDispatchRelay(
         log.error("Saga {} event {} ({}) cannot be published, given up as INVALID: {}", entry.sagaId, entry.id, entry.type, error.message)
     }
 
+    private fun malformed(entry: SagaDispatchDocument, header: String) =
+        "the stored $header '${entry.headers[header]}' is not a version (a positive integer up to ${Int.MAX_VALUE}); the entry is not sent, as another version could reach a handler of another shape"
+
     private fun sendCommand(entry: SagaDispatchDocument): Boolean {
         val correlationId = entry.headers[DISPATCH_CORRELATION_HEADER] ?: entry.id
         val traceparent = entry.headers[DISPATCH_TRACEPARENT_HEADER]
         val headers = entry.headers.filterKeys { it != DISPATCH_CORRELATION_HEADER && it != DISPATCH_TRACEPARENT_HEADER && it !in DISPATCH_VERSION_HEADERS } +
             mapOf("idempotency-key" to entry.id, "saga-id" to entry.sagaId)
-        val versions = RequestVersions(
-            SchemaVersionHeaders.readInt(entry.headers, SchemaVersionHeaders.PAYLOAD),
-            SchemaVersionHeaders.readInt(entry.headers, SchemaVersionHeaders.RESPONSE),
-        )
+        // Each header is read on its own: absent reads 1 (an entry stored before they existed), a present malformed one makes the entry
+        // INVALID. Sending it as version 1 could route it to a handler of another shape.
+        val payloadVersion = SchemaVersionHeaders.readInt(entry.headers, SchemaVersionHeaders.PAYLOAD)
+        val responseVersion = SchemaVersionHeaders.readInt(entry.headers, SchemaVersionHeaders.RESPONSE)
+        if (payloadVersion == null || responseVersion == null) {
+            fail(entry, SagaCommandFailed.Reason.INVALID, malformed(entry, if (payloadVersion == null) SchemaVersionHeaders.PAYLOAD else SchemaVersionHeaders.RESPONSE))
+            return true
+        }
+        val versions = RequestVersions(payloadVersion, responseVersion)
         val period = maxOf(settings.lease.toMillis() / 3, MIN_RENEW_PERIOD_MS)
         val beat = leaseRenewer().scheduleAtFixedRate({ keepLease(entry.sagaId) }, period, period, TimeUnit.MILLISECONDS)
         // On a thread of its own, so a call that never returns can be abandoned after the send timeout.

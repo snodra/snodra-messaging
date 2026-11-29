@@ -584,17 +584,76 @@ class SagaDispatchRelayTest {
         assertEquals(RequestVersions.DEFAULT, sender.calls.single().versions)
     }
 
-    @Test
-    fun `a stored version above Int MAX_VALUE reads as 1 instead of overflowing`() {
-        memory.insertDispatchBehindTheStoresBack(
+    private fun stored(
+        seq: Long, kind: DispatchKind, headers: Map<String, String>, sagaId: String = "s1",
+        type: String = if (kind == DispatchKind.EVENT) "rl.Announced" else "rl.Charge",
+    ) = memory.insertDispatchBehindTheStoresBack(
             SagaDispatchDocument(
-                id = "s1:1000", sagaId = "s1", seq = 1000, kind = DispatchKind.COMMAND, type = "rl.Charge", payload = """{"ref":"r"}""",
-                headers = mapOf("correlation-id" to "c", "snodra-schema-version" to "4294967295", "snodra-response-schema-version" to "2147483648"),
-                createdAt = clock.now,
+                id = "$sagaId:$seq", sagaId = sagaId, seq = seq, kind = kind, type = type,
+                payload = if (kind == DispatchKind.EVENT) """{"orderId":"o1"}""" else """{"ref":"r$seq"}""",
+                headers = mapOf("correlation-id" to "c") + headers, createdAt = clock.now,
             ),
         )
+
+    @Test
+    fun `a stored command with one version header absent reads 1 for it, and a present one is sent as stored`() {
+        stored(1000, DispatchKind.COMMAND, mapOf("snodra-schema-version" to "3"))
+        stored(2000, DispatchKind.COMMAND, mapOf("snodra-response-schema-version" to "6"))
+        stored(3000, DispatchKind.COMMAND, emptyMap())
         relay().pollOnce()
-        assertEquals(RequestVersions(1, 1), sender.calls.single().versions)
+        assertEquals(
+            listOf(RequestVersions(3, 1), RequestVersions(1, 6), RequestVersions(1, 1)),
+            sender.calls.map { it.versions },
+            "absent reads 1 for that header, each header on its own",
+        )
+    }
+
+    @Test
+    fun `a stored command with a malformed version header is INVALID, never sent as version 1, and its saga goes on`() {
+        val malformed = listOf("0", "-1", "01", "abc", "", " 2", "2147483648", "4294967295", "4294967296", "1.5")
+        malformed.forEachIndexed { index, value ->
+            stored(1000L + index, DispatchKind.COMMAND, mapOf("snodra-schema-version" to value))
+        }
+        stored(5000, DispatchKind.COMMAND, mapOf("snodra-schema-version" to "2", "snodra-response-schema-version" to "x2"))
+        stored(6000, DispatchKind.COMMAND, mapOf("snodra-schema-version" to "2", "snodra-response-schema-version" to "3"))
+        relay().pollOnce()
+        assertEquals(listOf("s1:6000"), sender.keys(), "only the well-formed entry was sent, the later one not held back")
+        for (seq in (1000L..1009L) + 5000L) {
+            val failed = entry("s1:$seq")
+            assertEquals(Reason.INVALID, failed.failureReason, "s1:$seq")
+            assertNotNull(failed.failedAt, "s1:$seq")
+            assertTrue("is not a version" in failed.failureMessage!!, failed.failureMessage)
+        }
+        assertTrue("snodra-response-schema-version 'x2'" in entry("s1:5000").failureMessage!!, "names the header that is malformed")
+        relay().pollOnce()
+        assertEquals(listOf("s1:6000"), sender.keys(), "never retried")
+    }
+
+    @Test
+    fun `a malformed version on a stored command reaches a saga that handles SagaCommandFailed as INVALID`() {
+        deliver(RlStart("o1"), "e-1")
+        val sagaId = sagaOf("o1").id
+        stored(9001, DispatchKind.COMMAND, mapOf("snodra-schema-version" to "oops"), sagaId = sagaId)
+        relay().pollOnce()
+        assertEquals(Reason.INVALID, entry("$sagaId:9001").failureReason)
+        assertTrue(failuresOf("o1").contains("rl.Charge:INVALID"), failuresOf("o1").toString())
+    }
+
+    @Test
+    fun `a stored event with a malformed version header is INVALID and never published as version 1`() {
+        stored(1000, DispatchKind.EVENT, mapOf("snodra-schema-version" to "4294967296"))
+        stored(2000, DispatchKind.EVENT, mapOf("snodra-schema-version" to "v4"))
+        stored(3000, DispatchKind.EVENT, mapOf("snodra-schema-version" to "4"))
+        stored(4000, DispatchKind.EVENT, emptyMap())
+        relay().pollOnce()
+        val published = memory.outboxEntries().associate { it.headers["correlationId"] to it.headers["snodra-schema-version"] }
+        assertEquals(2, memory.outboxEntries().size, "only the two well-formed entries: ${memory.outboxEntries().map { it.headers }}")
+        assertEquals(listOf("4", "1"), memory.outboxEntries().sortedBy { it.seq }.map { it.headers["snodra-schema-version"] }, "present 4, absent 1: $published")
+        for (seq in listOf(1000L, 2000L)) {
+            assertEquals(Reason.INVALID, entry("s1:$seq").failureReason)
+            assertTrue("is not a version" in entry("s1:$seq").failureMessage!!)
+        }
+        assertEquals(listOf("rl.Announced" to Reason.INVALID, "rl.Announced" to Reason.INVALID), metrics.unhandled.toList(), "counted")
     }
 
     @Test
