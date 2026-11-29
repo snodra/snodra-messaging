@@ -7,6 +7,7 @@ import com.damoreira.snodra.messaging.codec.MessageTypeResolver
 import com.damoreira.snodra.messaging.eventstore.EventHeaders
 import com.damoreira.snodra.messaging.handler.Processors
 import com.damoreira.snodra.messaging.events.LocalEventDispatcher
+import com.damoreira.snodra.messaging.events.SkippedVersions
 import com.damoreira.snodra.messaging.store.ProcessedEventStore
 import com.damoreira.snodra.messaging.store.ProcessedMarker
 import kotlinx.coroutines.runBlocking
@@ -38,6 +39,7 @@ class ExternalEventIngress(
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val log = LoggerFactory.getLogger(ExternalEventIngress::class.java)
+    private val skipped = SkippedVersions(clock)
 
     enum class Result { ACCEPTED, DUPLICATE }
 
@@ -57,6 +59,7 @@ class ExternalEventIngress(
         if (runBlocking { markers.exists(marker) }) return Result.DUPLICATE
 
         val type = typeResolver.typeNameOf(event::class)
+        val version = typeResolver.versionOf(event::class).toLong()
         val ctx = MessageContext(
             messageId = dedupeId,
             type = type,
@@ -66,7 +69,7 @@ class ExternalEventIngress(
             authorization = null,
             headers = headers + mapOf(
                 EventHeaders.ID to dedupeId, EventHeaders.TYPE to type, EventHeaders.SOURCE to source,
-                EventHeaders.SCHEMA_VERSION to typeResolver.versionOf(event::class).toString(),
+                EventHeaders.SCHEMA_VERSION to version.toString(),
             ),
         )
         val outcome = dispatcher.dispatch(dedupeId, type, codec.encode(event), ctx)
@@ -75,7 +78,11 @@ class ExternalEventIngress(
             return Result.ACCEPTED
         }
         if (outcome == LocalEventDispatcher.Outcome.SKIPPED) {
-            log.warn("Webhook event {} of type {} from {} is another version of the type than this service's handlers and sagas consume: skipped", dedupeKey, type, source)
+            skipped.logEvery(
+                log, source, type, version,
+                "Webhook events of type {} from {} (version {}, first one {}) are another version of the type than this service's handlers and sagas consume: skipped (logged once a minute per source, type and version)",
+                type, source, version, dedupeKey,
+            )
             return Result.ACCEPTED
         }
         // False: a simultaneous delivery finished first; the dispatch above skipped everything by its markers.

@@ -185,7 +185,7 @@ class SagaDispatchRelay(
                     events.publishRaw(
                         entry.type, entry.routingKey, entry.payload.toByteArray(Charsets.UTF_8), entry.headers[DISPATCH_CORRELATION_HEADER] ?: entry.id,
                         entry.headers[DISPATCH_TRACEPARENT_HEADER],
-                        SchemaVersionHeaders.read(entry.headers, SchemaVersionHeaders.PAYLOAD)?.toInt() ?: 1,
+                        SchemaVersionHeaders.readInt(entry.headers, SchemaVersionHeaders.PAYLOAD),
                     )
                     markDispatched(entry)
                 }
@@ -216,8 +216,8 @@ class SagaDispatchRelay(
         val headers = entry.headers.filterKeys { it != DISPATCH_CORRELATION_HEADER && it != DISPATCH_TRACEPARENT_HEADER && it !in DISPATCH_VERSION_HEADERS } +
             mapOf("idempotency-key" to entry.id, "saga-id" to entry.sagaId)
         val versions = RequestVersions(
-            SchemaVersionHeaders.read(entry.headers, SchemaVersionHeaders.PAYLOAD)?.toInt() ?: 1,
-            SchemaVersionHeaders.read(entry.headers, SchemaVersionHeaders.RESPONSE)?.toInt() ?: 1,
+            SchemaVersionHeaders.readInt(entry.headers, SchemaVersionHeaders.PAYLOAD),
+            SchemaVersionHeaders.readInt(entry.headers, SchemaVersionHeaders.RESPONSE),
         )
         val period = maxOf(settings.lease.toMillis() / 3, MIN_RENEW_PERIOD_MS)
         val beat = leaseRenewer().scheduleAtFixedRate({ keepLease(entry.sagaId) }, period, period, TimeUnit.MILLISECONDS)

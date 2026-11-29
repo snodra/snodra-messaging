@@ -1,6 +1,7 @@
 package com.damoreira.snodra.messaging.deadletter
 
 import com.damoreira.snodra.messaging.MessageContext
+import com.damoreira.snodra.messaging.codec.SchemaVersionHeaders
 import com.damoreira.snodra.messaging.eventstore.EventHeaders
 import com.damoreira.snodra.messaging.events.LocalEventDispatcher
 import com.damoreira.snodra.messaging.events.RecordPosition
@@ -21,6 +22,8 @@ import org.slf4j.LoggerFactory
  * - [retry] runs the letter's processor's stage 1 (all its handlers for the type, under the processor's marker) once, **in the
  *   marker transaction together with the letter's deletion**: handled and deleted commit together or not at all. Stage 2 (the
  *   sagas) is not run again: it ran when the record was consumed.
+ *   A letter whose `snodra-schema-version` header names another version than the one the processor consumes for its type is not
+ *   handled: it is deleted and the result is [RetryResult.Skipped], as the consumer skips such a record.
  * - [retryAll] retries a processor's letters per key in position order, stopping a key at its first failure; then the keyless ones.
  * - [discard] deletes a letter; discarding a key's head lets the next letter of the key be retried.
  *
@@ -69,7 +72,7 @@ class DeadLetters(
     /**
      * Retries every letter of [processor]: per key in position order, as the store orders them (keys in the order of their head's `parkedAt`, `_id`), a key
      * stopping at its first failure (its later letters count as blocked); then the keyless letters by `parkedAt`, `_id`.
-     * INVALID letters, and letters gone meanwhile, are skipped.
+     * INVALID letters, letters gone meanwhile and letters of another version ([RetryResult.Skipped]) are counted as skipped.
      */
     fun retryAll(processor: String): RetryAllResult {
         val store = available()
@@ -95,7 +98,7 @@ class DeadLetters(
                     RetryResult.Retried, RetryResult.Duplicate -> retried++
                     is RetryResult.Failed -> { failed++; stopped = true }
                     is RetryResult.Blocked -> { blocked++; stopped = true }
-                    RetryResult.NotRetriable, RetryResult.NotFound -> skipped++
+                    RetryResult.NotRetriable, RetryResult.NotFound, RetryResult.Skipped -> skipped++
                 }
             }
         }
@@ -115,6 +118,17 @@ class DeadLetters(
         if (letter.reason == DeadLetterReason.INVALID) return RetryResult.NotRetriable
         letter.key?.let { key -> runBlocking { store.earlier(letter.processor, key, letter.position) }?.let { return RetryResult.Blocked(it) } }
         val type = letter.eventType ?: return RetryResult.NotRetriable // only INVALID letters lack a type
+        // The consumer's version rule: a letter of another version than the one the processor consumes is skipped, here by deleting it.
+        val version = SchemaVersionHeaders.read(letter.headers) ?: return RetryResult.NotRetriable
+        val registered = dispatcher.registeredVersion(letter.processor, type)
+        if (registered != null && registered.toLong() != version) {
+            if (!runBlocking { store.delete(letter.id) }) return RetryResult.NotFound
+            log.info(
+                "Dead letter {} of type {} is version {}, processor {} consumes version {}: deleted it without running the handlers",
+                letter.id, type, version, letter.processor, registered,
+            )
+            return RetryResult.Skipped
+        }
         val dedupeId = letter.eventId?.takeIf { it.isNotBlank() } ?: "${letter.source}-${letter.segment}-${letter.position}"
         val ctx = MessageContext(
             messageId = dedupeId,

@@ -97,6 +97,12 @@ abstract class SchemaAnyJson(@get:com.fasterxml.jackson.annotation.JsonValue val
 class SchemaAnyDocument @com.fasterxml.jackson.annotation.JsonCreator(mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DELEGATING) constructor(json: JsonNode) :
     SchemaAnyJson(json), Command<JsonNode>
 
+@MessageType("fixtures.NotAValue")
+data class SchemaNotAValue(@get:com.fasterxml.jackson.annotation.JsonValue(false) val a: String, val b: Int) : Command<Unit>
+
+@MessageType("fixtures.SelfValue")
+class SchemaSelfValue(@get:com.fasterxml.jackson.annotation.JsonValue val inner: SchemaSelfValue?) : Command<Unit>
+
 @MessageType("fixtures.TextDocument")
 class SchemaTextDocument @com.fasterxml.jackson.annotation.JsonCreator(mode = com.fasterxml.jackson.annotation.JsonCreator.Mode.DELEGATING) constructor(
     @get:com.fasterxml.jackson.annotation.JsonValue val text: String,
@@ -308,7 +314,38 @@ data class SchemaQuoted(val price: Int)
 @MessageType("fixtures.Holder")
 data class SchemaHolder(val quoted: SchemaQuoted, val rows: List<SchemaVersionedRow>) : Command<Unit>
 
+@MessageType("fixtures.ParityNamed", version = 7)
+data class ParityNamed(val a: String)
+
+data class ParityPlain(val a: String)
+
+@MessageType("fixtures.ParityNamedReply") data class ParityNamedRequest(val a: String) : Command<ParityNamed>
+@MessageType("fixtures.ParityPlainReply") data class ParityPlainRequest(val a: String) : Command<ParityPlain>
+@MessageType("fixtures.ParityUnitReply") data class ParityUnitRequest(val a: String) : Command<Unit>
+@MessageType("fixtures.ParityListReply") data class ParityListRequest(val a: String) : Query<List<ParityNamed>>
+@MessageType("fixtures.ParityNullableReply") data class ParityNullableRequest(val a: String) : Query<ParityNamed?>
+@MessageType("fixtures.ParityStream", version = 2) data class ParityStreamRequest(val a: String) : StreamingQuery<ParityNamed>
+@MessageType("fixtures.ParityWatch", version = 3) data class ParityWatchRequest(val a: String) : SubscriptionQuery<ParityNamed, ParityPlain>
+@MessageType("fixtures.ParityWatchPlain") data class ParityWatchPlainRequest(val a: String) : SubscriptionQuery<ParityPlain, ParityNamed>
+@MessageType("fixtures.ParityBoundGeneric") data class ParityBoundGenericRequest(val a: String) : ParityGenericBase<ParityNamed>()
+@MessageType("fixtures.ParityAnyReply") data class ParityAnyRequest(val a: String) : Query<JsonNode>
+
+abstract class ParityGenericBase<T> : Query<T>
+
 class SchemaGeneratorTest {
+    @Test fun `the version a request sends as its response version is the version of its response document`() {
+        val classes = listOf(
+            ParityNamedRequest::class to 7, ParityPlainRequest::class to 1, ParityUnitRequest::class to 1, ParityListRequest::class to 1,
+            ParityNullableRequest::class to 7, ParityStreamRequest::class to 7, ParityWatchRequest::class to 7, ParityWatchPlainRequest::class to 1,
+            ParityBoundGenericRequest::class to 7, ParityAnyRequest::class to 1,
+        )
+        for ((klass, expected) in classes) {
+            assertEquals(expected, resolver.requestVersionsOf(klass).response, "response header of ${klass.simpleName}")
+            assertEquals(contracts.response(klass).version, resolver.requestVersionsOf(klass).response, "parity for ${klass.simpleName}")
+        }
+        assertEquals(1, resolver.requestVersionsOf(ParityGenericBase::class).response, "an unbound type parameter is a plain type: version 1")
+    }
+
     private val resolver = MessageTypeResolver("svc")
     private val generator = SchemaGenerator(resolver)
     private val contracts = MessageContracts(resolver, generator, SchemaGeneratorTest::class.java.classLoader)
@@ -426,6 +463,18 @@ class SchemaGeneratorTest {
         assertEquals(canon("""{$schema,"title":"fixtures.AnyDocument"}"""), document.schema)
         assertFalse(document.override)
         assertEquals(canon("""{$schema,"title":"fixtures.AnyDocument.Response"}"""), contracts.response(SchemaAnyDocument::class).schema)
+    }
+
+    @Test fun `JsonValue false marks nothing, the class is an object`() {
+        val schema = contracts.payload(SchemaNotAValue::class).schema
+        assertContains(schema, """"type":"object"""")
+        assertContains(schema, """"properties":{"a":{"type":"string"},"b":{"type":"integer"}}""")
+    }
+
+    @Test fun `a JsonValue member that leads back to its own type is refused naming the type`() {
+        val e = assertThrows<InvalidContractException> { contracts.payload(SchemaSelfValue::class) }
+        assertContains(e.message!!, "fixtures.SelfValue")
+        assertContains(e.message!!, "SchemaSelfValue")
     }
 
     @Test fun `a class written as a string is a string document`() {

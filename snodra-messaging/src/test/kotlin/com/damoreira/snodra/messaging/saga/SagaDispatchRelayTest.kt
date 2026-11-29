@@ -585,6 +585,19 @@ class SagaDispatchRelayTest {
     }
 
     @Test
+    fun `a stored version above Int MAX_VALUE reads as 1 instead of overflowing`() {
+        memory.insertDispatchBehindTheStoresBack(
+            SagaDispatchDocument(
+                id = "s1:1000", sagaId = "s1", seq = 1000, kind = DispatchKind.COMMAND, type = "rl.Charge", payload = """{"ref":"r"}""",
+                headers = mapOf("correlation-id" to "c", "snodra-schema-version" to "4294967295", "snodra-response-schema-version" to "2147483648"),
+                createdAt = clock.now,
+            ),
+        )
+        relay().pollOnce()
+        assertEquals(RequestVersions(1, 1), sender.calls.single().versions)
+    }
+
+    @Test
     fun `the versions of a saga command reach the handler's MessageContext, on the local path too`() {
         deliver(RlStart("o1"), "e-1")
         relay(commands = LocalRawCommandSender(HandlerInvoker(registry, codec))).pollOnce()

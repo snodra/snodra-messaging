@@ -114,6 +114,7 @@ class EventConsumer(
     private val stopTimeout: Duration = Duration.ofSeconds(30),
 ) : SmartLifecycle {
     private val log = LoggerFactory.getLogger(EventConsumer::class.java)
+    private val skipped = SkippedVersions(clock)
     private val running = AtomicBoolean(false)
     @Volatile private var started = false
     @Volatile private var thread: Thread? = null
@@ -383,6 +384,12 @@ class EventConsumer(
         val registered = dispatcher.registeredVersion(processor, type)
         if (registered != null && registered.toLong() != version) {
             log.debug("Record {} of type {} at {} is version {}, processor {} consumes version {}: skipped", id, type, where(record), version, processor, registered)
+            skipped.logOnce(
+                log, processor, type, version,
+                "Processor {} skips the records of event type {} that are version {}: it consumes version {} (first one: {} at {}). " +
+                    "A replay or reset reads older records too; they are skipped like any other record of another version, not dead-lettered",
+                processor, type, version, registered, id, where(record),
+            )
             consumed(type, Consumed.SKIPPED)
             advance(sub, record); return
         }

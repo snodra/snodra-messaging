@@ -162,9 +162,13 @@ class SchemaGenerator(
     /** A Kotlin value class is written as its wrapped value, so it takes the schema of the property it wraps. */
     private fun unwrapped(start: Ref, ctx: Ctx, path: List<String>): Ref {
         var target = start
+        val seen = HashSet<String>()
         while (true) {
             val klass = target.klass ?: return target
             jsonValueTypeOf(klass)?.let { member ->
+                if (!seen.add(target.key())) {
+                    unsupported(ctx, path, "has the type ${klass.qualifiedName}, whose @JsonValue member leads back to the type itself, so it has no finite schema")
+                }
                 val env = klass.typeParameters.mapIndexed { index, parameter -> parameter to (target.args.getOrNull(index) ?: ANY) }.toMap()
                 val inner = ref(member, env)
                 target = inner.copy(nullable = inner.nullable || target.nullable)
@@ -185,9 +189,10 @@ class SchemaGenerator(
      */
     private fun jsonValueTypeOf(klass: KClass<*>): KType? {
         if (!isKotlin(klass) || klass.java.isEnum || klass.isValue) return null
-        fun marked(annotations: List<Annotation>) = annotations.any { it is JsonValue && it.value }
+        fun marked(annotations: List<Annotation>) = annotations.any { it is JsonValue && it.value } // @JsonValue(false) is no marker
         klass.memberProperties.firstOrNull { property ->
-            marked(property.annotations) || marked(property.getter.annotations) || (property as? KProperty1<*, *>)?.javaField?.isAnnotationPresent(JsonValue::class.java) == true
+            marked(property.annotations) || marked(property.getter.annotations) ||
+                (property as? KProperty1<*, *>)?.javaField?.getAnnotation(JsonValue::class.java)?.value == true
         }?.let { return it.returnType }
         return klass.memberFunctions.firstOrNull { it.parameters.size == 1 && marked(it.annotations) }?.returnType
     }

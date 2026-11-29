@@ -42,6 +42,9 @@ import kotlin.test.assertTrue
 @MessageType("ev.Shipped", version = 2)
 data class EvShipped(val id: String) : Event
 
+@MessageType("ev.Shipped", version = 3)
+data class EvShippedNext(val id: String) : Event
+
 @MessageType("ev.Billed")
 data class EvBilled(val id: String) : Event
 
@@ -235,5 +238,90 @@ class EventVersionTest {
             setOf("ev.Shipped" to "2", "ev.Billed" to "1", "ev.Packed" to "3"),
             messages.outboxEntries().map { it.type to it.headers[EventHeaders.SCHEMA_VERSION] }.toSet(),
         )
+    }
+    @Test fun `a dead-letter retry follows the version rule, deleting a letter of another version without running the handlers`() {
+        val dispatcher = dispatcher(shipped, audit)
+        val admin = com.damoreira.snodra.messaging.deadletter.DeadLetters(
+            com.damoreira.snodra.messaging.deadletter.DeadLetterMode.COLLECTION, messages.deadLetters, dispatcher,
+        )
+        val factory = DeadLetterFactory(Duration.ofDays(1))
+        fun park(offset: Long, version: String?, processor: String = "default"): String {
+            val id = "l-$offset"
+            val headers = linkedMapOf(EventHeaders.TYPE to "ev.Shipped", EventHeaders.ID to id) +
+                (version?.let { mapOf(EventHeaders.SCHEMA_VERSION to it) } ?: emptyMap())
+            val letter = factory.letter(
+                processor, source, com.damoreira.snodra.messaging.eventstore.Delivery("0", offset.toString(), null, headers, codec.encode(EvShipped(id)), 0L),
+                com.damoreira.snodra.messaging.deadletter.DeadLetterReason.HANDLER_FAILED,
+                com.damoreira.snodra.messaging.deadletter.DeadLetterError("IllegalStateException", "boom"), 3,
+            )
+            runBlocking { messages.deadLetters.park(letter) }
+            return letter.id
+        }
+        val other = park(1, "1")
+        val absent = park(2, null)
+        val current = park(3, "2")
+        val malformed = park(4, "two")
+
+        assertEquals(com.damoreira.snodra.messaging.deadletter.RetryResult.Skipped, admin.retry(other))
+        assertEquals(emptyList(), shipped.seen, "the handlers did not run")
+        assertEquals(null, runBlocking { messages.deadLetters.get(other) }, "the letter is deleted")
+        assertEquals(com.damoreira.snodra.messaging.deadletter.RetryResult.NotFound, admin.retry(other), "and gone")
+        assertEquals(com.damoreira.snodra.messaging.deadletter.RetryResult.NotRetriable, admin.retry(malformed), "a malformed header cannot be retried")
+        assertEquals(com.damoreira.snodra.messaging.deadletter.RetryResult.Retried, admin.retry(current))
+        assertEquals(1, shipped.seen.size)
+
+        val result = admin.retryAll("default")
+        assertEquals(com.damoreira.snodra.messaging.deadletter.RetryAllResult(retried = 0, failed = 0, blocked = 0, skipped = 2), result, "absent reads 1: skipped, malformed: not retriable")
+        assertEquals(null, runBlocking { messages.deadLetters.get(absent) })
+        assertEquals(1, shipped.seen.size)
+    }
+    private fun logsOf(logger: Class<*>): Pair<ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>, () -> Unit> {
+        val log = org.slf4j.LoggerFactory.getLogger(logger) as ch.qos.logback.classic.Logger
+        val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
+        log.addAppender(appender)
+        return appender to { log.detachAppender(appender) }
+    }
+
+    @Test fun `the first skip of a version is logged once at info per processor, type and version`() {
+        val (appender, detach) = logsOf(EventConsumer::class.java)
+        try {
+            consumer(dispatcher(shipped))
+            publish(EvShipped("n-1"), "3")
+            publish(EvShipped("n-2"), "3")
+            publish(EvShipped("n-3"), "4")
+            publish(EvShipped("ok"), "2")
+            awaitCommitted("default", 4)
+            val infos = appender.list.filter { it.level == ch.qos.logback.classic.Level.INFO && "skips the records of event type" in it.formattedMessage }
+            assertEquals(2, infos.size, "version 3 once, version 4 once: ${infos.map { it.formattedMessage }}")
+            assertTrue(infos.any { "version 3" in it.formattedMessage } && infos.any { "version 4" in it.formattedMessage })
+            assertTrue(infos.all { "consumes version 2" in it.formattedMessage || "it consumes version 2" in it.formattedMessage })
+        } finally {
+            detach()
+        }
+    }
+
+    @Test fun `a webhook of another version is skipped, logged at info once a minute per source, type and version`() {
+        val clock = object : java.time.Clock() {
+            @Volatile var now: java.time.Instant = java.time.Instant.parse("2026-11-29T10:00:00Z")
+            override fun getZone() = java.time.ZoneOffset.UTC
+            override fun withZone(zone: java.time.ZoneId?) = this
+            override fun instant() = now
+        }
+        val ingress = ExternalEventIngress(dispatcher(shipped), messages.processedEvents, codec, resolver, clock)
+        val (appender, detach) = logsOf(ExternalEventIngress::class.java)
+        try {
+            fun skippedLogs() = appender.list.filter { "another version of the type" in it.formattedMessage }
+            repeat(3) { assertEquals(ExternalEventIngress.Result.ACCEPTED, ingress.accept("partner", "k-$it", EvShippedNext("w-$it"))) }
+            assertEquals(emptyList(), shipped.seen, "never handled")
+            assertEquals(1, skippedLogs().size, "three skips within the minute, one line")
+            assertTrue(skippedLogs().single().level == ch.qos.logback.classic.Level.INFO)
+            ingress.accept("other-partner", "k-9", EvShippedNext("w-9"))
+            assertEquals(2, skippedLogs().size, "another source logs its own")
+            clock.now = clock.now.plusSeconds(61)
+            ingress.accept("partner", "k-10", EvShippedNext("w-10"))
+            assertEquals(3, skippedLogs().size, "and again after the minute")
+        } finally {
+            detach()
+        }
     }
 }

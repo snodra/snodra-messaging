@@ -25,6 +25,13 @@ object SchemaVersionHeaders {
         return value.toLong().takeIf { it <= MAX_VERSION }
     }
 
+    /**
+     * [read] as an `Int`, for a version this library can declare (`@MessageType.version` is an `Int`): 1 when the header is absent,
+     * malformed, or names a version above `Int.MAX_VALUE`, which no class of this library has.
+     */
+    fun readInt(headers: Map<String, String>, name: String = PAYLOAD): Int =
+        read(headers, name)?.takeIf { it <= Int.MAX_VALUE }?.toInt() ?: 1
+
     /** The largest version a header can name: an unsigned 32-bit integer. */
     const val MAX_VERSION: Long = 4_294_967_295L
 }

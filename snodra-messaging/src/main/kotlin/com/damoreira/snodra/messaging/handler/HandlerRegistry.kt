@@ -41,6 +41,7 @@ class HandlerRegistry(private val typeResolver: MessageTypeResolver) {
             val foundResets = scanResets(bean) // after scan: an invalid @ProcessingGroup fails there first, naming an event handler
             // A validator that refuses the bean's handlers leaves nothing of the bean registered.
             try {
+                checkEventVersions(found)
                 validators.forEach { it(found) }
             } catch (e: Exception) {
                 registered.remove(bean)
@@ -51,6 +52,33 @@ class HandlerRegistry(private val typeResolver: MessageTypeResolver) {
         }
         if (added.isNotEmpty()) listeners.forEach { it() }
         return added
+    }
+
+    /**
+     * The handlers of one event type in one processor consume one version of it: a record names one version, and the processor
+     * skips the others. Two handler classes of the type with different versions fail the registration, hub or not.
+     */
+    private fun checkEventVersions(found: List<HandlerMethod>) {
+        val byKey = LinkedHashMap<Pair<String, String>, MutableList<HandlerMethod>>()
+        for (handler in events.values.flatten() + found) {
+            if (handler.kind == HandlerKind.EVENT) byKey.getOrPut(handler.typeName to handler.processor) { mutableListOf() } += handler
+        }
+        for ((key, handlers) in byKey) {
+            if (handlers.none { it in found }) continue
+            val versions = handlers.map { it to eventVersionOf(it) }
+            val (first, firstVersion) = versions.first()
+            val (other, otherVersion) = versions.firstOrNull { it.second != firstVersion } ?: continue
+            throw InvalidContractException(
+                "The event type '${key.first}' is handled in processor '${key.second}' by ${first.label} (version $firstVersion) and ${other.label} " +
+                    "(version $otherVersion): a processor consumes one version of an event type, so its handlers must declare the same version",
+            )
+        }
+    }
+
+    private fun eventVersionOf(handler: HandlerMethod): Int = try {
+        typeResolver.versionOf(handler.messageClass)
+    } catch (_: InvalidContractException) {
+        1
     }
 
     /** Every registered handler marked `@IdempotentHandler`: what [HandlerInvoker.verifyIdempotency] checks at startup. */

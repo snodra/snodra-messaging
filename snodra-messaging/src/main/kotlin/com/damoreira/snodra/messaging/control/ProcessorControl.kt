@@ -595,6 +595,8 @@ class ProcessorControl(
             RetryResult.Duplicate -> "Duplicate" to ""
             is RetryResult.Failed -> "Failed" to result.message
             is RetryResult.Blocked -> "Blocked" to result.headId
+            // The hub's outcome names are fixed: a letter deleted without running its handlers is a "Duplicate" to it.
+            RetryResult.Skipped -> "Duplicate" to "skipped: the letter is another schema version than the processor consumes"
             RetryResult.NotRetriable -> "NotRetriable" to ""
             RetryResult.NotFound -> "NotFound" to ""
         }

@@ -90,7 +90,7 @@ class MessageContracts(
         val reply = ResponseTypes.responseKTypeOf(messageClass)
         val replyClass = reply?.classifier as? KClass<*>
         if (ResponseTypes.messageInterfaceOf(messageClass) == SubscriptionQuery::class) {
-            val version = replyClass?.let { resolver.versionOf(it) } ?: 1
+            val version = resolver.responseVersionOf(messageClass)
             checkSubscriptionOverrides(messageClass, title, version, replyClass)
             return override(title, version) ?: generated(title, version) {
                 generator.subscriptionSchemaOf(reply, ResponseTypes.updateKTypeOf(messageClass), title, version)
@@ -98,7 +98,7 @@ class MessageContracts(
         }
         val named = replyClass?.takeIf { it.java.isAnnotationPresent(MessageType::class.java) }
         val type = named?.let { resolver.typeNameOf(it) } ?: title
-        val version = named?.let { resolver.versionOf(it) } ?: 1
+        val version = resolver.responseVersionOf(messageClass)
         if (named != null && exists(title, version)) {
             throw InvalidContractException(
                 "The schema override ${overrideResource(title, version)} describes the response of '${resolver.typeNameOf(messageClass)}', " +

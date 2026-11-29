@@ -156,7 +156,8 @@ class CtLateHandler { @CommandHandler fun handle(command: CtLate) = Unit }
 data class CtLate(val id: String) : Command<Unit>
 
 class CtTickOneHandler { @EventHandler fun on(event: CtTickOne) = Unit }
-class CtTickTwoHandler { @EventHandler fun on(event: CtTickTwo) = Unit }
+@ProcessingGroup("ticks") class CtTickTwoHandler { @EventHandler fun on(event: CtTickTwo) = Unit }
+class CtTickTwoDefaultHandler { @EventHandler fun on(event: CtTickTwo) = Unit }
 class CtTickWiderHandler { @EventHandler fun on(event: CtTickWider) = Unit }
 class CtTickSameHandler { @EventHandler fun on(event: CtTickSame) = Unit }
 
@@ -360,6 +361,16 @@ class ContractsRegisterTest {
         assertTrue("'ct.Tick'" in e.message!!, e.message)
         assertTrue("CtTickOneHandler.on" in e.message!! && "CtTickTwoHandler.on" in e.message!!, "names both handlers: ${e.message}")
         assertTrue("different versions" in e.message!!, e.message)
+    }
+
+    @Test fun `two handler classes of one event type in one processor with different versions fail at registration, without a hub`() {
+        val registry = HandlerRegistry(resolver).also { it.register(CtTickOneHandler()) }
+        val other = CtTickTwoDefaultHandler()
+        val e = assertFailsWith<InvalidContractException> { registry.register(other) }
+        assertTrue("'ct.Tick'" in e.message!! && "processor 'default'" in e.message!!, e.message)
+        assertTrue("CtTickOneHandler.on" in e.message!! && "CtTickTwoDefaultHandler.on" in e.message!!, "names both handlers: ${e.message}")
+        assertEquals(1, registry.eventHandlers("ct.Tick").size, "nothing of the refused bean is registered")
+        assertEquals(1, registry.eventHandlers("ct.Tick", "default").size)
     }
 
     @Test fun `two handlers of one event type with different schemas fail startup`() {

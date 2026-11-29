@@ -105,6 +105,12 @@ sealed interface RetryResult {
     /** An earlier letter of its key ([headId], the earliest position) is still parked: retry that one first. */
     data class Blocked(val headId: String) : RetryResult
 
+    /**
+     * The letter's `snodra-schema-version` names another version than the one its processor consumes for the type (the rule of the
+     * consumer, which skips such a record): the letter was deleted, the handlers did not run.
+     */
+    data object Skipped : RetryResult
+
     /** An INVALID letter cannot be retried, only discarded. */
     data object NotRetriable : RetryResult
 
@@ -112,5 +118,5 @@ sealed interface RetryResult {
     data object NotFound : RetryResult
 }
 
-/** What [DeadLetters.retryAll] did: letters retried (or duplicates), failed, blocked behind a failure, skipped (INVALID or gone). */
+/** What [DeadLetters.retryAll] did: letters retried (or duplicates), failed, blocked behind a failure, skipped (INVALID, gone, or of another version). */
 data class RetryAllResult(val retried: Int, val failed: Int, val blocked: Int, val skipped: Int)
