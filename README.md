@@ -30,7 +30,7 @@ nothing it does not: the buses, the handlers, the stores and the tests.
 - **Sagas** with associations, deadlines and a relay that retries commands.
 - **Stores are add-ons**: Kafka or RabbitMQ Streams for events, MongoDB or SQL (PostgreSQL, MySQL) for state.
 - **Versioned contracts** in Snodra Server's schema catalogue: `@MessageType(version = n)`, a JSON Schema generated for every handled type and consumed event
-  (or a checked-in one), and the version headers on every request and event. Needs server 0.8.0 or later.
+  (or a checked-in one), and the version headers on every request and event. Needs server 0.8.0 or later, with its catalogue on (the default). Kotlin generates its own schemas and the generators of the libraries differ, so a service in another language that serves the same type must declare the same checked-in schema as this one ([Services in different languages](https://snodra.damoreira.com/docs/library-authors/contracts/#services-in-different-languages)).
 - **Testing kits** for event stores, message stores and handlers, with Testcontainers.
 
 ## Install
