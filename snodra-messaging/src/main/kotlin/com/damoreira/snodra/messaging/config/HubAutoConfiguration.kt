@@ -62,7 +62,7 @@ import java.nio.file.Path
 /**
  * The hub transport: [HubConnections] (one [com.damoreira.snodra.messaging.hub.HubConnection] per hub named by
  * `snodra.messaging.hub.address`), started by [HubLifecycle] once the context is refreshed, and [HubBus] as the default
- * [CommandBus] and [QueryBus]. Off with `snodra.messaging.hub.enabled=false`.
+ * [CommandBus] and [QueryBus]. Off with `snodra.messaging.hub.enabled=false` ([LocalBusAutoConfiguration] provides the buses then).
  *
  * Channels are built by the `snodraHubChannelFactory` bean ([HubChannelFactory], target -> channel), called once per
  * connection attempt; define a bean with that name to override it (tests point it at in-process hubs).

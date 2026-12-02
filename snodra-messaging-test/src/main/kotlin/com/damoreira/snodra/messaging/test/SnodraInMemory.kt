@@ -31,8 +31,9 @@ import java.time.Clock
  * }
  * ```
  *
- * It sets `snodra.messaging.store.type=memory`, `snodra.messaging.event-store=memory` and `snodra.messaging.hub.enabled=false` (no
- * `CommandBus` or `QueryBus` then: a service that injects one declares [InMemoryBuses] or an [InProcessHub] connection), and
+ * It sets `snodra.messaging.store.type=memory`, `snodra.messaging.event-store=memory` and `snodra.messaging.hub.enabled=false` (the
+ * `CommandBus` and `QueryBus` then answer the service's own handlers in-process; a request to another service's type fails with
+ * `NoHandlerException`, so a test that needs one declares [InMemoryBuses] or an [InProcessHub] connection), and
  * leaves out the auto-configurations named in [exclude], by default [SnodraInMemoryExclusions.DEFAULT]: the Kafka add-on (its
  * event store and its partner sources: feed a partner's events through [InMemoryEvents.publish] or test the translator on its
  * own) and Spring Boot's MongoDB client and data auto-configurations (nothing connects to a database). The exclusions are added

@@ -24,7 +24,9 @@
 One Spring Boot starter that gives a service everything it needs to take part in a Snodra system, and
 nothing it does not: the buses, the handlers, the stores and the tests.
 
-- **Commands and queries** through Snodra Server, with deadlines, retries and streaming queries.
+- **Commands and queries** through Snodra Server, with deadlines, retries and streaming queries. A request to a type the
+  service handles itself is answered in-process, also with the server turned off (`snodra.messaging.hub.enabled=false`);
+  `snodra.messaging.hub.always-route-through-hub` sends every one through the server instead (it needs the server on).
 - **Events** published through the outbox of a message store, never by a second write.
 - **Event processors** that are idempotent by construction: processed-event markers in the same store.
 - **Sagas** with associations, deadlines and a relay that retries commands.

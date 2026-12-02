@@ -48,7 +48,12 @@ data class SnodraMessagingProperties(
     val external: External = External(),
 ) {
     data class Hub(
-        /** Connect to the hub and expose the hub-backed `CommandBus`/`QueryBus` (addition beyond the spec table). */
+        /**
+         * Connect to the hub and expose the hub-backed `CommandBus`/`QueryBus` (addition beyond the spec table). Off: no hub
+         * connection; the `CommandBus` and `QueryBus` answer every command and point query of a type this service handles itself
+         * in-process (a shared query type too), any other type fails with `NoHandlerException`, and a scatter-gather, stream or
+         * subscription fails with `HubUnavailableException`. Off cannot be combined with [alwaysRouteThroughHub].
+         */
         val enabled: Boolean = true,
         /**
          * The hub or hubs: one gRPC target (`host:port`, optional `static://` prefix), a comma-separated list
@@ -122,6 +127,7 @@ data class SnodraMessagingProperties(
          * across the instances of this service, and the request gets the hub's flow control, priorities, deadline and
          * metrics. Covers the saga relay's commands too. On: a request this instance sends to its own types before the hub
          * acknowledged its registration (during startup, say) gets `NoHandlerException` where it used to be answered in-process.
+         * Needs a hub: on together with `enabled=false` fails the startup, naming both settings.
          */
         val alwaysRouteThroughHub: Boolean = false,
     ) {
@@ -146,6 +152,10 @@ data class SnodraMessagingProperties(
                 "snodra.messaging.hub.stream-credit-timeout must be positive, was $streamCreditTimeout"
             }
             require(maxSubscriptions >= 1) { "snodra.messaging.hub.max-subscriptions must be >= 1, was $maxSubscriptions" }
+            require(enabled || !alwaysRouteThroughHub) {
+                "snodra.messaging.hub.always-route-through-hub is true but snodra.messaging.hub.enabled is false: routing every request " +
+                    "through the hub needs a hub; turn one of them off"
+            }
             // A zero back-off would make a refused service hot-loop handshakes.
             require(!reconnectBackoff.max.isZero && !reconnectBackoff.max.isNegative) {
                 "snodra.messaging.hub.reconnect-backoff.max must be positive, was ${reconnectBackoff.max}"

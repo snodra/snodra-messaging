@@ -158,6 +158,7 @@ class AutoConfigurationTest {
             AutoConfigurations.of(
                 SnodraMessagingAutoConfiguration::class.java,
                 HubAutoConfiguration::class.java,
+                LocalBusAutoConfiguration::class.java,
                 EventsAutoConfiguration::class.java,
             ),
         )
@@ -208,13 +209,17 @@ class AutoConfigurationTest {
         }
     }
 
-    @Test fun `hub disabled leaves no HubConnections`() {
+    @Test fun `hub disabled leaves no HubConnections, and the buses are the local ones`() {
         runner.run { context ->
             assertEquals(null, context.startupFailure)
             assertTrue(context.getBeansOfType(HubConnections::class.java).isEmpty())
             assertTrue(context.getBeansOfType(HubBus::class.java).isEmpty())
-            assertTrue(context.getBeansOfType(CommandBus::class.java).isEmpty())
-            assertTrue(context.getBeansOfType(QueryBus::class.java).isEmpty())
+            assertEquals(setOf("commandBus"), context.getBeansOfType(CommandBus::class.java).keys - "localBus")
+            assertEquals(setOf("queryBus"), context.getBeansOfType(QueryBus::class.java).keys - "localBus")
+        }
+        withHub().run { context ->
+            assertEquals(null, context.startupFailure)
+            assertTrue(context.getBeansOfType(com.damoreira.snodra.messaging.hub.LocalBus::class.java).isEmpty(), "with a hub the buses are the hub's")
         }
     }
 

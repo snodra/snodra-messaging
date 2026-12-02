@@ -6,7 +6,6 @@ import com.damoreira.snodra.server.v1.Request
 import com.damoreira.snodra.server.v1.RequestKind
 import com.damoreira.snodra.messaging.CommandBus
 import com.damoreira.snodra.messaging.InvalidMessageException
-import com.damoreira.snodra.messaging.MessageContext
 import com.damoreira.snodra.messaging.MessageKind
 import com.damoreira.snodra.messaging.NoHandlerException
 import com.damoreira.snodra.messaging.MessagingException
@@ -31,7 +30,6 @@ import com.damoreira.snodra.messaging.codec.RequestVersions
 import com.damoreira.snodra.messaging.codec.ResponseTypes
 import com.damoreira.snodra.messaging.handler.HandlerInvoker
 import com.damoreira.snodra.messaging.handler.HandlerRegistry
-import com.damoreira.snodra.messaging.handler.InvocationResult
 import com.damoreira.snodra.messaging.metrics.HubOutcome
 import com.damoreira.snodra.messaging.metrics.MessagingMetrics
 import com.damoreira.snodra.messaging.metrics.NoopMessagingMetrics
@@ -40,10 +38,6 @@ import com.damoreira.snodra.messaging.saga.RawCommandSender
 import com.damoreira.snodra.messaging.saga.RawFailures
 import com.damoreira.snodra.messaging.saga.RawOutcome
 import com.damoreira.snodra.messaging.security.CallerContext
-import com.damoreira.snodra.messaging.security.LocalIdentity
-import com.damoreira.snodra.messaging.security.ForwardedToken
-import com.damoreira.snodra.messaging.security.SecurityContextElement
-import org.springframework.security.core.context.SecurityContextHolder
 import com.damoreira.snodra.messaging.tracing.TraceHeaders
 import com.damoreira.snodra.messaging.tracing.CorrelationContext
 import kotlinx.coroutines.CancellationException
@@ -52,7 +46,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -183,6 +176,9 @@ class HubBus(
     }
 
     private val localRaw = LocalRawCommandSender(invoker)
+
+    /** Answers a command or query of a type this instance handles itself, in-process (see [InProcessRequests]). */
+    private val inProcess = InProcessRequests(invoker, codec, typeResolver, forwardJwt)
 
     /** [sendRaw] answers a command of [type] in-process: this instance handles it and [alwaysThroughHub] is off. */
     private fun handledHere(type: String): Boolean = !alwaysThroughHub && registry.commandHandler(type) != null
@@ -453,12 +449,7 @@ class HubBus(
             kind == RequestKind.COMMAND -> registry.commandHandler(type)
             else -> registry.queryHandler(type)?.takeUnless { it.shared }
         }
-        if (local != null) {
-            val correlationId = CorrelationContext.resolve(currentCoroutineContext())
-            // The caller the hub path would carry: none with forward-jwt off (see invokeLocally).
-            val token = if (forwardJwt) CallerContext.currentBearerToken() else null
-            return invokeLocally(type, kind, message::class, codec.encode(message), correlationId, token, options.headers + typeResolver.requestVersionsOf(message::class).headers())
-        }
+        if (local != null) return inProcess.invoke(message, kind, options)
         val messageKind = if (kind == RequestKind.COMMAND) MessageKind.COMMAND else MessageKind.QUERY
         return timed(messageKind, type) {
             // Built inside the timing: a request that cannot be encoded is a call that failed (`error`).
@@ -592,46 +583,5 @@ class HubBus(
         }
     }
 
-    private suspend fun invokeLocally(
-        type: String,
-        kind: RequestKind,
-        messageClass: KClass<*>,
-        payload: ByteArray,
-        correlationId: String,
-        token: String?,
-        extra: Map<String, String>,
-    ): Any {
-        // Answered in-process, the handler sees the caller the hub path would carry: with forward-jwt off the hub request carries no
-        // token, so the receiver's caller is anonymous; here too (no identity, no token, an empty security context while it runs).
-        val identity = if (forwardJwt) LocalIdentity.current() else null
-        val ctx = MessageContext(
-            messageId = UUID.randomUUID().toString(),
-            type = type,
-            correlationId = correlationId,
-            userId = identity?.userId,
-            roles = identity?.roles ?: emptySet(),
-            authorization = token?.let { "Bearer $it" },
-            headers = extra + ("correlationId" to correlationId),
-        )
-        // Same thread and coroutine as the caller (so a thread-bound transaction of the caller is joined), and the caller's trace floor:
-        // what the handler sends carries the caller's traceparent, as it would through the hub.
-        val trace = CorrelationContext(correlationId, CorrelationContext.currentTraceparent(currentCoroutineContext()))
-        val caller = if (forwardJwt) trace else trace + SecurityContextElement(SecurityContextHolder.createEmptyContext()) + ForwardedToken(null)
-        val result = withContext(caller) {
-            if (kind == RequestKind.COMMAND) invoker.invokeCommand(type, payload, ctx, identity) else invoker.invokeQuery(type, payload, ctx, identity)
-        }
-        return when (result) {
-            is InvocationResult.Success -> decodeReply(type, messageClass, result.payload)
-            is InvocationResult.Failure -> throw HubErrors.toException(type, result.code, result.message, result.details)
-        }
-    }
-
-    private fun decodeReply(type: String, messageClass: KClass<*>, payload: ByteArray): Any {
-        val responseType = ResponseTypes.responseTypeOf(messageClass)
-        return try {
-            codec.decode(payload, responseType)
-        } catch (e: InvalidMessageException) {
-            throw InvalidMessageException("Reply to $type did not match ${responseType.qualifiedName}", e)
-        }
-    }
+    private fun decodeReply(type: String, messageClass: KClass<*>, payload: ByteArray): Any = decodeReply(codec, type, messageClass, payload)
 }

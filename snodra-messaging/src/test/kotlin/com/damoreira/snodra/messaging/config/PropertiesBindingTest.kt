@@ -70,6 +70,32 @@ class PropertiesBindingTest {
         assertTrue("\"snodra.messaging.hub.always-route-through-hub\"" in json)
     }
 
+    @Test fun `always-route-through-hub with the hub turned off is refused at startup, from properties and from the environment`() {
+        val messages = startupFailure("snodra.messaging.hub.enabled=false", "snodra.messaging.hub.always-route-through-hub=true")
+        assertTrue("snodra.messaging.hub.always-route-through-hub" in messages && "snodra.messaging.hub.enabled" in messages, messages)
+
+        val env = mapOf<String, Any>(
+            "SNODRA_MESSAGING_SERVICE_NAME" to "billing",
+            "SNODRA_MESSAGING_TYPE_PREFIX" to "snodra.billing",
+            "SNODRA_MESSAGING_HUB_ENABLED" to "false",
+            "SNODRA_MESSAGING_HUB_ALWAYSROUTETHROUGHHUB" to "true",
+        )
+        runner
+            .withInitializer { context ->
+                val name = "test-" + StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME
+                context.environment.propertySources.addFirst(SystemEnvironmentPropertySource(name, env))
+            }
+            .run { context ->
+                val failure = assertNotNull(context.startupFailure, "context started with the hub off and always-route-through-hub on")
+                val fromEnv = generateSequence<Throwable>(failure) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+                assertTrue("snodra.messaging.hub.always-route-through-hub" in fromEnv && "snodra.messaging.hub.enabled" in fromEnv, fromEnv)
+            }
+
+        // Either one alone starts.
+        runner.withPropertyValues(*required, "snodra.messaging.hub.enabled=false").run { assertEquals(null, it.startupFailure) }
+        runner.withPropertyValues(*required, "snodra.messaging.hub.always-route-through-hub=true").run { assertEquals(null, it.startupFailure) }
+    }
+
     @Test fun `relaxed env binding SNODRA_MESSAGING_HUB_ADDRESS`() {
         val env = mapOf<String, Any>(
             "SNODRA_MESSAGING_SERVICE_NAME" to "billing",

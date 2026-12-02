@@ -136,7 +136,7 @@
     {
       "name": "snodra.messaging.hub.enabled",
       "type": "java.lang.Boolean",
-      "description": "Connect to the hub and expose the hub-backed CommandBus and QueryBus.",
+      "description": "Connect to the hub and expose the hub-backed CommandBus and QueryBus. Off: no hub connection; the CommandBus and QueryBus answer every command and point query of a type this service handles itself in-process (a shared query type too) and fail any other type with NoHandlerException. Cannot be off together with always-route-through-hub on.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$Hub",
       "defaultValue": true
     },
@@ -163,7 +163,7 @@
     {
       "name": "snodra.messaging.hub.always-route-through-hub",
       "type": "java.lang.Boolean",
-      "description": "Send every command and query through the hub, also one of a type this instance handles itself (and the saga relay's commands), so a routing key keeps its instance affinity across the instances of the service. Off: such a request (a command, or a query of a type not declared shared) is answered in-process and its routing key is ignored.",
+      "description": "Send every command and query through the hub, also one of a type this instance handles itself (and the saga relay's commands), so a routing key keeps its instance affinity across the instances of the service. Off: such a request (a command, or a query of a type not declared shared) is answered in-process and its routing key is ignored. Needs a hub: on together with hub.enabled=false fails the startup.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$Hub",
       "defaultValue": false
     },

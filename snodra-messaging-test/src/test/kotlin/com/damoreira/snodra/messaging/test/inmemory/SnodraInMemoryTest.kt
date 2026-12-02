@@ -81,7 +81,10 @@ class SnodraInMemoryTest {
     fun theApplicationRunsOnTheInMemoryStoresWithoutAHub() {
         assertIs<MemoryEventStore>(context.getBean(EventStore::class.java))
         assertIs<MemoryMessageStore>(context.getBean(MessageStore::class.java))
-        assertTrue(context.getBeanNamesForType(com.damoreira.snodra.messaging.CommandBus::class.java).isEmpty(), "no hub")
+        assertTrue(context.getBeanNamesForType(com.damoreira.snodra.messaging.hub.HubConnections::class.java).isEmpty(), "no hub")
+        // Without a hub the buses answer the service's own handlers in-process.
+        assertIs<com.damoreira.snodra.messaging.hub.LocalBus>(context.getBean("localBus"))
+        assertTrue(context.getBeanNamesForType(com.damoreira.snodra.messaging.CommandBus::class.java).contains("commandBus"))
     }
 
     @Test
