@@ -671,6 +671,33 @@ abstract class MessageStoreConformanceTest {
     }
 
     @Test
+    fun liveSagaInstancesComeOldestFirst() {
+        val sagas = store.sagas.sagas
+        val t = now()
+        val value = "o-ordered"
+        fun instance(id: String, createdAt: Instant) =
+            SagaDocument(id, "t.Ordered", "{}", listOf(Association("orderId", value)), createdAt = createdAt, updatedAt = createdAt)
+        // Ids chosen against the creation order, two instances created at the same instant: only (createdAt, id) gets this right.
+        val newest = instance("a-1", t)
+        val oldest = instance("z-1", t.minusMillis(2))
+        val tiedLater = instance("m-1", t.minusMillis(1))
+        val tiedFirst = instance("b-1", t.minusMillis(1))
+        listOf(newest, tiedLater, oldest, tiedFirst).forEach(sagas::insert)
+
+        assertEquals(
+            listOf(oldest.id, tiedFirst.id, tiedLater.id, newest.id),
+            sagas.findLive("t.Ordered", "orderId", value).map { it.id },
+            "the live instances of one association, oldest first, then by id",
+        )
+        assertTrue(sagas.update(oldest.copy(state = """{"n":1}""", version = 1, updatedAt = t.plusMillis(10)), expectedVersion = 0), "the oldest moved last")
+        assertEquals(
+            listOf(oldest.id, tiedFirst.id, tiedLater.id, newest.id),
+            sagas.findLive("t.Ordered", "orderId", value).map { it.id },
+            "a later update leaves the creation order alone",
+        )
+    }
+
+    @Test
     fun concurrentStartsOfOneSagaKeyLetOneWin() {
         val t = now()
         fun start(id: String) = SagaDocument(id, "t.Order", """{"orderId":"o-9"}""", listOf(Association("orderId", "o-9")), "t.Order|orderId=o-9", createdAt = t, updatedAt = t)

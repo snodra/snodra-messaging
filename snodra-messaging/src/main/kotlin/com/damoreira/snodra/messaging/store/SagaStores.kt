@@ -20,7 +20,10 @@ import java.time.Instant
 interface SagaRepository {
     fun findById(id: String): SagaDocument?
 
-    /** The live (not ended) instances of [type] associated with `[key] = [value]`. */
+    /**
+     * The live (not ended) instances of [type] associated with `[key] = [value]`, oldest first: by `createdAt`, then by `id`.
+     * An event's matched instances run in this order.
+     */
     fun findLive(type: String, key: String, value: String): List<SagaDocument>
 
     /** Inserts a new instance; throws [DuplicateKeyException] when its `startKey` is held by a live instance. */

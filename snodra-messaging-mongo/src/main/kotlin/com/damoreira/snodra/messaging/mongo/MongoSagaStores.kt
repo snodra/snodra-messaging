@@ -54,7 +54,7 @@ internal class MongoSagaRepository(private val mongo: MongoTemplate) : SagaRepos
                 Filters.eq("type", type), Filters.eq("ended", false),
                 Filters.elemMatch("associations", Filters.and(Filters.eq("k", key), Filters.eq("v", value))),
             ),
-        ).map(::readSaga).toList()
+        ).sort(Sorts.ascending("createdAt", "_id")).map(::readSaga).toList()
     }
 
     override fun insert(saga: SagaDocument) {

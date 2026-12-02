@@ -37,7 +37,8 @@ internal class MemorySagaRepository(private val store: MemoryMessageStore) : Sag
     override fun findById(id: String): SagaDocument? = store.locked { view().get(id) }
 
     override fun findLive(type: String, key: String, value: String): List<SagaDocument> = store.locked {
-        view().values().filter { s -> s.type == type && !s.ended && s.associations.any { it.k == key && it.v == value } }.sortedBy { it.id }
+        view().values().filter { s -> s.type == type && !s.ended && s.associations.any { it.k == key && it.v == value } }
+            .sortedWith(compareBy({ it.createdAt }, { it.id }))
     }
 
     override fun insert(saga: SagaDocument) = store.locked {

@@ -309,6 +309,7 @@ private class InMemorySagaStore : TransactionOperations {
 
             override fun findLive(type: String, key: String, value: String) =
                 sagas.values.filter { it.type == type && !it.ended && Association(key, value) in it.associations }
+                    .sortedWith(compareBy({ it.createdAt }, { it.id }))
 
             override fun insert(saga: SagaDocument) {
                 if (saga.id in sagas) throw DuplicateKeyException("saga ${saga.id} exists")
