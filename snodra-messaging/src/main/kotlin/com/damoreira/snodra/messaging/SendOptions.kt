@@ -106,8 +106,8 @@ data class RetryPolicy(
 /**
  * Which failures may be retried. Shared by the bus retry and, later, the saga relay, so both agree.
  *
- * - Both kinds: [HubUnavailableException] (never reached the hub), [NoHandlerException] (nobody ran it),
- *   [HandlerBusyException] (rejected before any handler ran).
+ * - Both kinds: [HubUnavailableException] (never reached the hub; not when [HubUnavailableException.withoutHub]: a service
+ *   without a hub never reaches one), [NoHandlerException] (nobody ran it), [HandlerBusyException] (rejected before any handler ran).
  * - Queries only: [HandlerDisconnectedException], [MessageTimeoutException], [HubConnectionLostException]. A command in
  *   those states may have run, so retrying it could apply it twice.
  * - Nothing else: handler errors, authentication and authorization failures, invalid messages, a cancelled stream
@@ -115,7 +115,8 @@ data class RetryPolicy(
  */
 object RetryClassification {
     fun isRetryable(kind: MessageKind, error: Throwable): Boolean = when (error) {
-        is HubUnavailableException, is NoHandlerException, is HandlerBusyException -> true
+        is HubUnavailableException -> !error.withoutHub
+        is NoHandlerException, is HandlerBusyException -> true
         is HandlerDisconnectedException, is MessageTimeoutException, is HubConnectionLostException -> kind == MessageKind.QUERY
         else -> false
     }

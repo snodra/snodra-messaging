@@ -52,7 +52,7 @@ data class SnodraMessagingProperties(
          * Connect to the hub and expose the hub-backed `CommandBus`/`QueryBus` (addition beyond the spec table). Off: no hub
          * connection; the `CommandBus` and `QueryBus` answer every command and point query of a type this service handles itself
          * in-process (a shared query type too), any other type fails with `NoHandlerException`, and a scatter-gather, stream or
-         * subscription fails with `HubUnavailableException`. Off cannot be combined with [alwaysRouteThroughHub].
+         * subscription fails with `HubUnavailableException`, permanently (never retryable). Off cannot be combined with [alwaysRouteThroughHub].
          */
         val enabled: Boolean = true,
         /**
@@ -153,8 +153,9 @@ data class SnodraMessagingProperties(
             }
             require(maxSubscriptions >= 1) { "snodra.messaging.hub.max-subscriptions must be >= 1, was $maxSubscriptions" }
             require(enabled || !alwaysRouteThroughHub) {
-                "snodra.messaging.hub.always-route-through-hub is true but snodra.messaging.hub.enabled is false: routing every request " +
-                    "through the hub needs a hub; turn one of them off"
+                "snodra.messaging.hub.always-route-through-hub (SNODRA_MESSAGING_HUB_ALWAYSROUTETHROUGHHUB) is true but " +
+                    "snodra.messaging.hub.enabled (SNODRA_MESSAGING_HUB_ENABLED) is false: routing every request through the hub needs a hub; " +
+                    "turn one of them off"
             }
             // A zero back-off would make a refused service hot-loop handshakes.
             require(!reconnectBackoff.max.isZero && !reconnectBackoff.max.isNegative) {

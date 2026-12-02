@@ -32,6 +32,8 @@ interface QueryBus {
      *
      * @throws NoHandlerException when nobody owns the type
      * @throws HubConnectionLostException when the stream to the hub breaks before the end (outcome unknown)
+     * @throws HubUnavailableException when the service runs without a hub (`snodra.messaging.hub.enabled=false`): permanent,
+     * [HubUnavailableException.withoutHub] is true
      */
     suspend fun <R> scatterGather(query: Query<R>, options: ScatterOptions = ScatterOptions()): ScatterResult<R>
 
@@ -61,6 +63,8 @@ interface QueryBus {
      * @throws HandlerBusyException when the handler's hub queue was full (`RESOURCE_EXHAUSTED`)
      * @throws StreamCancelledException when the hub ended the stream for outliving its maximum duration (`CANCELLED`)
      * @throws HubConnectionLostException when the stream to the hub breaks before the end (outcome unknown)
+     * @throws HubUnavailableException when the service runs without a hub (`snodra.messaging.hub.enabled=false`): permanent,
+     * [HubUnavailableException.withoutHub] is true
      */
     fun <R> stream(query: StreamingQuery<R>, options: StreamOptions = StreamOptions()): Flow<R>
 
@@ -80,6 +84,8 @@ interface QueryBus {
      * @throws HandlerDisconnectedException when the handler instances left (`HANDLER_DISCONNECTED`)
      * @throws HandlerBusyException when an instance's subscription limit or the hub queue is full (`RESOURCE_EXHAUSTED`)
      * @throws HubConnectionLostException when the stream to the hub breaks before the initial result (outcome unknown)
+     * @throws HubUnavailableException when the service runs without a hub (`snodra.messaging.hub.enabled=false`): permanent,
+     * [HubUnavailableException.withoutHub] is true
      */
     suspend fun <I, U> subscribe(query: SubscriptionQuery<I, U>, options: SubscriptionOptions = SubscriptionOptions()): SubscriptionResult<I, U>
 }

@@ -48,8 +48,16 @@ class AccessDeniedException(message: String) : MessagingException(message)
 /**
  * The request was never written to a live hub stream: no stream came up in time, or the stream closed before the
  * request could be queued on it. The handler did not run; retrying is safe.
+ *
+ * In a service without a hub (`snodra.messaging.hub.enabled=false`) a scatter-gather, a streaming query or a subscription
+ * query fails with it too, permanently: [withoutHub] is true, no retry can succeed, and [com.damoreira.snodra.messaging.RetryClassification]
+ * does not retry it.
  */
 class HubUnavailableException(message: String) : MessagingException(message) {
+    /** True when the service has no hub at all (`snodra.messaging.hub.enabled=false`): a configuration state, not a transient one. */
+    var withoutHub: Boolean = false
+        internal set
+
     /**
      * The request was queued on a hub stream that broke before the request was written: one move to another hub, of the
      * at most [com.damoreira.snodra.messaging.hub.HubConnections.MAX_UNWRITTEN_MOVES] a request makes.

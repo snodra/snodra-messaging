@@ -29,7 +29,8 @@ import kotlinx.coroutines.flow.flow
  * retry of [SendOptions] do not apply; its headers reach the handler.
  *
  * A scatter-gather, a streaming query and a subscription query need a hub: they fail with [HubUnavailableException] (a flow when
- * it is collected), the handler never runs.
+ * it is collected), the handler never runs. The failure is permanent: [HubUnavailableException.withoutHub] is true and
+ * [com.damoreira.snodra.messaging.RetryClassification] does not retry it.
  */
 class LocalBus(
     invoker: HandlerInvoker,
@@ -58,5 +59,5 @@ class LocalBus(
 
     private fun needsHub(what: String, query: Any) = HubUnavailableException(
         "$what of ${typeResolver.typeNameOf(query::class)} needs a hub, and snodra.messaging.hub.enabled is false",
-    )
+    ).apply { withoutHub = true }
 }

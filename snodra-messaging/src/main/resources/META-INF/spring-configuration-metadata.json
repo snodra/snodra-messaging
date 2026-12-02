@@ -136,7 +136,7 @@
     {
       "name": "snodra.messaging.hub.enabled",
       "type": "java.lang.Boolean",
-      "description": "Connect to the hub and expose the hub-backed CommandBus and QueryBus. Off: no hub connection; the CommandBus and QueryBus answer every command and point query of a type this service handles itself in-process (a shared query type too) and fail any other type with NoHandlerException. Cannot be off together with always-route-through-hub on.",
+      "description": "Connect to the hub and expose the hub-backed CommandBus and QueryBus. Off: no hub connection; the CommandBus and QueryBus answer every command and point query of a type this service handles itself in-process (a shared query type too) and fail any other type with NoHandlerException; a scatter-gather, a streaming query and a subscription query fail with HubUnavailableException, permanently. Cannot be off together with always-route-through-hub on.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$Hub",
       "defaultValue": true
     },

@@ -48,6 +48,7 @@ import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -77,6 +78,8 @@ class OwnHandlers {
     fun handle(command: AdminPing): Pong = Pong("admin:${command.text}", Instant.EPOCH)
 
     @QueryHandler fun handle(query: ExportRows): Flow<com.damoreira.snodra.messaging.fixtures.Row> = flow { }
+
+    @QueryHandler fun handle(query: OwnStream): Flow<Count> = flow { }
 }
 
 @Configuration(proxyBeanMethods = false)
@@ -181,7 +184,7 @@ class HubDisabledBusTest {
             signIn(TestJwt.token("u-2", listOf("snodra-admin")))
             assertEquals(Pong("admin:y", Instant.EPOCH), runBlocking { context.getBean(CommandBus::class.java).send(AdminPing("y")) })
             // A point query of an own streaming type gets the mode answer, as through the hub.
-            val unary = assertFailsWith<InvalidMessageException> { runBlocking { context.getBean(QueryBus::class.java).send(ExportRowsAsPoint(1)) } }
+            val unary = assertFailsWith<InvalidMessageException> { runBlocking { context.getBean(QueryBus::class.java).send(OwnStreamAsPoint(1)) } }
             assertTrue("streaming query" in unary.message.orEmpty(), unary.message)
         }
     }
@@ -189,7 +192,10 @@ class HubDisabledBusTest {
     @Test fun `a scatter-gather, a stream and a subscription need a hub`() {
         runner.run { context ->
             val queries = context.getBean(QueryBus::class.java)
-            assertFailsWith<HubUnavailableException> { runBlocking { queries.scatterGather(GetCount("a")) } }
+            val gather = assertFailsWith<HubUnavailableException> { runBlocking { queries.scatterGather(GetCount("a")) } }
+            // Permanent: a service without a hub never reaches one, so the retry rules never retry it.
+            assertTrue(gather.withoutHub)
+            assertFalse(com.damoreira.snodra.messaging.RetryClassification.isRetryable(com.damoreira.snodra.messaging.MessageKind.QUERY, gather))
             assertFailsWith<HubUnavailableException> { runBlocking { queries.scatterGatherFlow(GetCount("a")).toList() } }
             assertFailsWith<HubUnavailableException> { runBlocking { queries.stream(ExportRows(1)).toList() } }
             assertFailsWith<HubUnavailableException> { runBlocking { queries.subscribe(WatchAccount(1)) } }
@@ -236,9 +242,13 @@ class HubDisabledBusTest {
     }
 }
 
-/** `test.ExportRows` (an own streaming type) sent as a point query. */
-@MessageType("test.ExportRows")
-data class ExportRowsAsPoint(val count: Int) : Query<Count>
+/** An own streaming type of this test only. */
+@MessageType("test.OwnStream")
+data class OwnStream(val n: Int) : com.damoreira.snodra.messaging.api.StreamingQuery<Count>
+
+/** `test.OwnStream` sent as a point query: the same wire name, a point-query class. */
+@MessageType("test.OwnStream")
+data class OwnStreamAsPoint(val n: Int) : Query<Count>
 
 @MessageType("test.UnknownCount")
 data class UnknownCount(val key: String) : Query<Count>
