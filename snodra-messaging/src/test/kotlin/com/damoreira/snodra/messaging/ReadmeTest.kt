@@ -132,6 +132,38 @@ class ReadmeTest {
         }
     }
 
+    /**
+     * Every fence names its language, from a short list: `kotlin` (or `kt`) is compiled, the rest is exempt. A fence the
+     * list does not know (`java`, `kts`, a typo of `kotlin`) would escape the compiled check, so it fails here.
+     */
+    @Test
+    fun `every code fence names an allowed language`() {
+        for (path in readmes()) {
+            val text = read(path)
+            val tags = fenceTags(text)
+            assertTrue(tags.isNotEmpty(), "$path has no code block")
+            for (tag in tags) {
+                val language = tag.substringBefore(' ')
+                assertTrue(language in FENCE_LANGUAGES, "$path has a ```$tag fence: name one of $FENCE_LANGUAGES")
+            }
+            assertEquals(tags.count { it.substringBefore(' ') in COMPILED }, kotlinBlocks(text).size, "$path: a Kotlin fence is not read")
+        }
+    }
+
+    /** The repository README's relative links (GitHub resolves them in the repository) point at files that exist. */
+    @Test
+    fun `the repository README's relative links exist`() {
+        val text = prose(read(root.resolve("README.md")))
+        val targets = listOf(Regex("""]\(([^)\s]*)\)"""), Regex("""(?:src|href)="([^"]*)""""))
+            .flatMap { re -> re.findAll(text).map { it.groupValues[1] } }
+            .filterNot { it.startsWith("https://") || it.startsWith("http://") || it.startsWith("#") || it.startsWith("mailto:") }
+        assertTrue(targets.isNotEmpty(), "the README has no relative link")
+        for (target in targets) {
+            val file = root.resolve(target.substringBefore('#'))
+            assertTrue(file.exists(), "the README links $target, which is not in the repository")
+        }
+    }
+
     private companion object {
         const val GROUP = "com.damoreira.snodra"
         const val CORE = "snodra-messaging"
@@ -149,6 +181,8 @@ class ReadmeTest {
         val CORE_SECTIONS = listOf(
             "What it is", "Install", "A message type", "A handler", "An event", "Documentation", "Contributing", "Releases", "License",
         )
+        val COMPILED = setOf("kotlin", "kt")
+        val FENCE_LANGUAGES = COMPILED + setOf("gradle-kotlin-dsl", "yaml", "xml", "properties", "sh", "bash", "text")
         val MODULE_SECTIONS = listOf("What it is", "Install", "Usage", "Documentation", "Contributing", "Releases", "License")
         val ALLOWED_PREFIXES = listOf(
             "https://snodra.damoreira.com/",
@@ -172,7 +206,8 @@ class ReadmeTest {
 
         fun readmes(): List<File> = listOf(root.resolve("README.md")) + modules.map { root.resolve("$it/README.md") }
 
-        fun read(path: File): String = path.readText()
+        /** The file's text with `\r\n` line ends read as `\n`. */
+        fun read(path: File): String = path.readText().replace("\r\n", "\n")
 
         /** The text outside the fenced code blocks. */
         fun prose(text: String): String {
@@ -209,9 +244,23 @@ class ReadmeTest {
             return after.substringBefore("\n## ").trim()
         }
 
-        /** The contents of the ```` ```kotlin ```` fences of [text], in order. */
+        /** The info strings of the opening fences of [text], in order (an untagged one is ""). */
+        fun fenceTags(text: String): List<String> {
+            var inside = false
+            val tags = mutableListOf<String>()
+            for (line in text.lines()) {
+                val trimmed = line.trim()
+                if (!trimmed.startsWith("```")) continue
+                if (!inside) tags += trimmed.removePrefix("```").trim()
+                inside = !inside
+            }
+            return tags
+        }
+
+        /** The contents of the compiled fences of [text] (` ```kotlin ` or ` ```kt `, any info after the language), in order. */
         fun kotlinBlocks(text: String): List<String> =
-            Regex("(?s)```kotlin\n(.*?)```").findAll(text).map { it.groupValues[1] }.toList()
+            Regex("""(?ms)^[ \t]*```(?:kotlin|kt)(?:[ \t][^\n]*)?\n(.*?)^[ \t]*```[ \t]*$""")
+                .findAll(text).map { it.groupValues[1] }.toList()
 
         /** The regions between `// snippet:begin <name>` and `// snippet:end` of [file], each without its begin marker's indentation. */
         fun snippets(file: File): List<String> {

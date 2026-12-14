@@ -112,12 +112,13 @@ publishing {
     }
 }
 
-// ReadmeTest reads the READMEs and the snippet regions of the examples and the modules' tests: they are inputs, so an edit
-// to one of them runs the test again instead of taking an up-to-date or cached result.
+// ReadmeTest reads the READMEs, the snippet regions of the examples and the modules' tests, and the build files that say
+// which modules are published: they are inputs, so an edit to one of them runs the test again instead of taking an
+// up-to-date or cached result.
 tasks.test {
     inputs.files(
         rootProject.fileTree(rootProject.projectDir) {
-            include("README.md", "*/README.md", "examples/**/*.kt", "*/src/test/**/*.kt")
+            include("README.md", "*/README.md", "examples/**/*.kt", "*/src/test/**/*.kt", "settings.gradle.kts", "*/build.gradle.kts")
             exclude("**/build/**")
         },
     ).withPropertyName("readmeSources").withPathSensitivity(PathSensitivity.RELATIVE)
