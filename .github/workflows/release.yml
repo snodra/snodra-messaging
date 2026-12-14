@@ -4,7 +4,7 @@ name: release
 # GITHUB_TOKEN starts no workflow by itself. Run it by hand only to publish an existing tag again;
 # nobody pushes tags.
 #
-# The jobs that hold a write token (prepare, attach) run no build: Gradle and its plugins run only in
+# The jobs that hold a write token (prepare, attach, readmes) run no build: Gradle and its plugins run only in
 # check and publish, which can read the repository and nothing more.
 on:
   workflow_call:
@@ -224,3 +224,44 @@ jobs:
         run: |
           gh release upload "$TAG" jars/*.jar --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$LATEST"
+
+  # The READMEs' install lines name the latest release (`val snodraVersion = "X.Y.Z"`). No file holds the version, so once
+  # Maven Central took it, this job writes it into them on main and pushes `docs: install lines at X.Y.Z`, which releases
+  # nothing (and, pushed with GITHUB_TOKEN, starts no workflow). Only for the highest tag: publishing an older one again
+  # leaves them alone. Holds the write token and runs no build: only the shell script and git.
+  readmes:
+    needs: [check, attach]
+    if: needs.check.outputs.latest == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Keeps its credentials: this job pushes. It runs no action after this one.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: the install lines name the version, on main
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          sh scripts/readme-versions.sh "$VERSION"
+          if git diff --quiet; then
+            echo "::notice::the READMEs already name $VERSION; nothing to commit"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -u
+          git commit -m "docs: install lines at $VERSION"
+          # main may move meanwhile: take it and push again, a few times.
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:refs/heads/main; then
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            echo "::warning::push $attempt of the README install lines failed; trying again"
+            sleep $((attempt * 5))
+          done
+          echo "::error::the README install lines could not be pushed to main: check that github-actions may push to main"
+          exit 1
