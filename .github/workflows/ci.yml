@@ -188,7 +188,14 @@ jobs:
         id: next
         run: |
           main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
-          if [ "$main" != "$GITHUB_SHA" ]; then
+          # The release workflow's own `docs: install lines at X.Y.Z` commits start no run: main has not moved past them.
+          moved=0
+          scripts/main-moved.sh "$GITHUB_SHA" "$main" || moved=$?
+          if [ "$moved" -gt 1 ]; then
+            echo "::error::could not tell whether main moved past $GITHUB_SHA"
+            exit 1
+          fi
+          if [ "$moved" -eq 0 ]; then
             echo "::notice::main is at $main, not $GITHUB_SHA: a newer push releases it. Nothing to do. To finish a failed release, re-run its failed jobs or run the release workflow with the tag."
             exit 0
           fi
@@ -254,7 +261,15 @@ jobs:
             exit 0
           fi
           main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
-          if [ "$main" != "$GITHUB_SHA" ]; then
+          # As in the version job: only the release workflow's README commits after the tested commit is not a move. The tag
+          # goes on the tested commit (HEAD, checked out at github.sha), never on main.
+          moved=0
+          scripts/main-moved.sh "$GITHUB_SHA" "$main" || moved=$?
+          if [ "$moved" -gt 1 ]; then
+            echo "::error::could not tell whether main moved past $GITHUB_SHA"
+            exit 1
+          fi
+          if [ "$moved" -eq 0 ]; then
             echo "::notice::main moved to $main during the release; the run for the newer commit releases"
             exit 0
           fi
