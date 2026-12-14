@@ -10,6 +10,7 @@ import java.time.Instant
  * The "texts" domain owned by service-c. Field names and wire types are mirrored by service-c; keep both in step.
  */
 
+// snippet:begin api-messages
 /** Command owned by service-c: upper-case the text. */
 @MessageType("examples.Shout")
 data class Shout(val text: String) : Command<Shouted>
@@ -25,6 +26,7 @@ data class Reversed(val text: String)
 /** Published by service-c while handling [Shout]. */
 @MessageType("examples.TextShouted")
 data class TextShouted(val text: String, val at: Instant) : Event
+// snippet:end
 
 /** Published by service-c while handling [Reverse]. */
 @MessageType("examples.TextReversed")

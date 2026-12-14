@@ -14,6 +14,7 @@ import kotlin.test.assertTrue
 class GreetingHandlersTest {
     private fun buses() = InMemoryBuses(typePrefix = "service-b")
 
+    // snippet:begin in-memory-buses
     @Test fun `SendGreeting is accepted with a fresh id and publishes GreetingDelivered keyed by name`() = runBlocking {
         val buses = buses()
         buses.register(GreetingHandlers(buses))
@@ -29,6 +30,7 @@ class GreetingHandlersTest {
         assertEquals(accepted.id, event.id)
         assertEquals("Ada", event.name)
     }
+    // snippet:end
 
     @Test fun `CountGreetings counts accepted greetings per name`() = runBlocking {
         val buses = buses()

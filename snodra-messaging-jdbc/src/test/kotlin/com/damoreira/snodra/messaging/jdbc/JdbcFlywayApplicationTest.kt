@@ -21,26 +21,32 @@ import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfigu
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Component
 import java.time.Instant
 import javax.sql.DataSource
 
-/** The README's snodra migration: a bean of its own type (never a `Flyway` bean, which would turn Boot's Flyway off). */
+// The README's snodra migration, as the README shows it: a bean of its own type (never a `Flyway` bean, which would turn Boot's
+// Flyway off). The application's own migrations run first: they need the schema without snodra's tables.
+// snippet:begin flyway-migration
+/** Snodra's schema files under a Flyway history of their own, after the application's own migrations. */
+@Component
 class SnodraSchemaMigration(
     private val dataSource: DataSource,
-    private val applicationMigrations: ObjectProvider<FlywayMigrationInitializer>,
+    private val applicationMigrations: ObjectProvider<FlywayMigrationInitializer>, // org.springframework.boot.flyway.autoconfigure
 ) : InitializingBean {
     override fun afterPropertiesSet() {
-        applicationMigrations.ifAvailable { } // the application's own migrations first: they need the schema without snodra's tables
+        applicationMigrations.ifAvailable { } // the application's own migrations run first
         Flyway.configure()
             .dataSource(dataSource)
-            .locations("classpath:db/snodra/postgresql")
+            .locations("classpath:db/snodra/postgresql") // or classpath:db/snodra/mysql
             .table("snodra_schema_history")
-            .baselineOnMigrate(true)
+            .baselineOnMigrate(true) // the database already holds the service's tables
             .baselineVersion("0")
             .load()
             .migrate()
     }
 }
+// snippet:end
 
 @Configuration(proxyBeanMethods = false)
 class SnodraSchemaMigrationConfiguration {

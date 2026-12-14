@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component
  * Turns a record of the printer's own topic (`snodra.messaging.external.kafka.sources.printer`) into [PostcardPrinted]. The
  * bean is named like the source; the printer's delivery id is the dedupe key, so a record produced twice applies once.
  */
+// snippet:begin partner-translator
 @Component("printer")
 class PrinterTranslator(private val codec: JsonCodec) : ExternalRecordTranslator {
     override fun translate(record: ExternalRecord): TranslatedEvent {
@@ -18,3 +19,4 @@ class PrinterTranslator(private val codec: JsonCodec) : ExternalRecordTranslator
         return TranslatedEvent(PostcardPrinted(notification.jobId, notification.name), dedupeKey = notification.deliveryId)
     }
 }
+// snippet:end

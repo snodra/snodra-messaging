@@ -403,7 +403,7 @@ service-b and service-c with the mTLS overlay as well) and adds, last:
 
 Everything in the sandbox exports its metrics over OTLP to otel-lgtm every 5 s (`compose.local.yaml`):
 both hubs (`SNODRA_SERVER_OTLP_ENDPOINT=http://otel-lgtm:4317`, `OTEL_METRIC_EXPORT_INTERVAL=5000`), service-a and service-b (the
-library's metrics, listed in the [README](../README.md#metrics), and Boot's own, over OTLP/HTTP:
+library's metrics, listed in [Signal names](https://snodra.damoreira.com/docs/integrations/opentelemetry/#signal-names), and Boot's own, over OTLP/HTTP:
 `SNODRA_OTLP_METRICS_ENABLED=true`, `SNODRA_OTLP_METRICS_ENDPOINT=http://otel-lgtm:4318/v1/metrics`,
 `SNODRA_OTLP_METRICS_STEP=5s`) and service-c (over OTLP/gRPC: `SNODRA_OTLP_ENDPOINT=http://otel-lgtm:4317`,
 `OTEL_METRIC_EXPORT_INTERVAL=5000`). Outside the sandbox the examples export nothing unless switched on (`SNODRA_OTLP_METRICS_ENABLED`

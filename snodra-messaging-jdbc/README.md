@@ -1,12 +1,32 @@
-# snodra-messaging-jdbc: the SQL message store (PostgreSQL and MySQL)
+<p align="center">
+  <img alt="Snodra Messaging for Kotlin mascot" src="https://raw.githubusercontent.com/snodra/snodra-messaging/main/docs/assets/brand/svg/snodra-messaging.svg" width="120">
+</p>
+
+<h1 align="center">snodra-messaging-jdbc</h1>
+
+<p align="center">
+  The SQL message store for the Snodra messaging suite, on PostgreSQL and MySQL through JDBC.
+</p>
+
+<p align="center">
+  <a href="https://central.sonatype.com/artifact/com.damoreira.snodra/snodra-messaging-jdbc"><img alt="maven central" src="https://img.shields.io/maven-central/v/com.damoreira.snodra/snodra-messaging-jdbc"></a>
+  <a href="https://snodra.damoreira.com/docs/add-ons/sql-message-store/"><img alt="docs" src="https://img.shields.io/badge/docs-snodra.damoreira.com-0B5FFF"></a>
+  <a href="https://github.com/snodra/snodra-messaging/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+</p>
+
+---
+
+## What it is
 
 The message store add-on for services whose database is **PostgreSQL 13 or later** or **MySQL 8.0.17 or later
 (InnoDB)**: the outbox, the processed-event markers, the dead letters, the processor control, the external calls and the sagas
 live in tables `snodra_*` of the service's own database, written through plain JDBC (Spring's `JdbcClient`, no JPA, no ORM) in
 the service's own transaction. One module, one dialect per database (`PostgresDialect`, `MySqlDialect`).
 
-```kotlin
-val snodraVersion = "0.6.1" // the latest release
+## Install
+
+```gradle-kotlin-dsl
+val snodraVersion = "0.11.1"
 
 dependencies {
     implementation("com.damoreira.snodra:snodra-messaging:$snodraVersion")
@@ -15,10 +35,15 @@ dependencies {
 }
 ```
 
+It depends on `snodra-messaging` of the same version and on Spring Boot's JDBC starter; the application brings the
+driver of its database.
+
+## Usage
+
 With a `DataSource` in the application (Boot's `spring.datasource.*`) that is all: the store is created, its schema applied at
 startup and its retention run every minute. Every Snodra library reads and writes the same tables, so services written with any of them can share one database layout.
 
-## Requirements
+### Requirements
 
 | | PostgreSQL | MySQL |
 |---|---|---|
@@ -34,22 +59,22 @@ needs PostgreSQL 13.0 or later; this server is PostgreSQL 12.22`), on MySQL with
 truncate instead of refusing), and on a HikariCP pool of one connection (a write that commits on its own inside the service's
 transaction takes a second one; with one it would wait for itself).
 
-## Settings
+### Settings
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `snodra.messaging.store.type` | the only one | `jdbc` chooses this store when another store add-on is on the classpath too (the MongoDB one, say); naming another store (`mongo`, `memory`) makes this one step back. Two store add-ons without the setting fail the startup, naming both. A `MessageStore` bean the application defines itself, of any type (a `JdbcMessageStore` of its own included), wins over every add-on. |
-| `snodra.messaging.store.init-schema` | `true` | Apply the schema at startup (see [Schema](#schema)); `false` when the service runs the migration itself: then the startup checks the schema is there (version 1 or later). |
+| `snodra.messaging.store.init-schema` | `true` | Apply the schema at startup (see [Schema](https://github.com/snodra/snodra-messaging/blob/main/snodra-messaging-jdbc/README.md#schema)); `false` when the service runs the migration itself: then the startup checks the schema is there (version 1 or later). |
 | `snodra.messaging.store.jdbc.dialect` | detected | `postgresql` or `mysql`; unset, the dialect is the DataSource's database product. Set, it is used whatever the product name (a compatible database), and the server version is checked only when the product is the dialect's own. Another value fails the startup naming the supported ones. |
-| `snodra.messaging.store.jdbc.notify` | `true` | PostgreSQL: appends wake the outbox relays up at once (`LISTEN`/`NOTIFY`, [Relay wake-up](#relay-wake-up)); `false`: the relays poll. |
-| `snodra.messaging.store.jdbc.purge-interval` | `1m` | How often the retention runs ([Retention](#retention)); `0` turns it off (the service purges itself). |
+| `snodra.messaging.store.jdbc.notify` | `true` | PostgreSQL: appends wake the outbox relays up at once (`LISTEN`/`NOTIFY`, [Relay wake-up](https://github.com/snodra/snodra-messaging/blob/main/snodra-messaging-jdbc/README.md#relay-wake-up)); `false`: the relays poll. |
+| `snodra.messaging.store.jdbc.purge-interval` | `1m` | How often the retention runs ([Retention](https://github.com/snodra/snodra-messaging/blob/main/snodra-messaging-jdbc/README.md#retention)); `0` turns it off (the service purges itself). |
 | `snodra.messaging.outbox.retention`, `idempotency.retention`, `external.calls.retention`, `sagas.ended-retention`, `sagas.dispatch-retention`, `sagas.failed-retention`, `deadlines.retention`, `events.dead-letter.retention` | the core's | What the purge keeps, as the MongoDB add-on's TTL indexes. |
 
 A third-party store add-on follows the same convention: declare its `MessageStore` `@Bean` on its `@AutoConfiguration` class (or a
 class nested in it), annotated `@ConditionalOnNoApplicationMessageStore`. A store declared elsewhere (a class the auto-configuration
 `@Import`s, say) counts as the application's own: the other add-ons step back for it, and the two-add-ons check does not see it.
 
-## Transactions
+### Transactions
 
 The store **joins the service's transaction**. Its writes that belong with the service's (an outbox entry, a processed marker,
 a dead letter's deletion in a retry, the external calls, the saga state) run on the connection Spring binds to the thread for
@@ -91,7 +116,7 @@ transaction back, which the runtime retries the same way.
 No locking read ever looks for a row that is not there, so starts of different keys never deadlock on MySQL's gap locks.
 Error messages name a saga's type and a key's hash, never a start key or an association (they may be personal data).
 
-## Competing relays and schedulers
+### Competing relays and schedulers
 
 **A database (or schema) holds the stores of one logical service**: its instances share it, and the claims below spread the work
 over them. Two different services use separate databases or schemas: the processed-event markers, the processor control, the
@@ -112,7 +137,7 @@ MySQL takes over a passed lease by a conditional `UPDATE`, else inserts it, and 
 
 Times are the application's clock, never the database's `now()`, at millisecond precision.
 
-## Relay wake-up
+### Relay wake-up
 
 **PostgreSQL:** every append runs `SELECT pg_notify('snodra_outbox', '')` in its transaction, so the notification is delivered when
 it commits and never after a rollback (PostgreSQL folds the notifications of one transaction into one). While an outbox relay
@@ -133,7 +158,7 @@ its next poll (`snodra.messaging.outbox.poll-interval`).
 
 **MySQL** has no notification: the relay polls, and `OutboxStore.onAppend` does nothing.
 
-## Schema
+### Schema
 
 The schema files are on the classpath: `db/snodra/postgresql/V1__snodra.sql` and `db/snodra/mysql/V1__snodra.sql`.
 
@@ -154,7 +179,7 @@ init-schema off. Snodra's later versions (`V2__snodra.sql`, ...) land in that sa
 dependency, through Spring Boot's Flyway starter (which also provides the `FlywayMigrationInitializer` the bean below waits for);
 this module does not depend on it:
 
-```kotlin
+```gradle-kotlin-dsl
 implementation("org.springframework.boot:spring-boot-starter-flyway")
 implementation("org.flywaydb:flyway-database-postgresql") // or org.flywaydb:flyway-mysql
 ```
@@ -200,7 +225,7 @@ Identifiers and positions compare by their bytes: `COLLATE "C"` on PostgreSQL, `
 on MySQL. No name needs quoting in either database. Times are `TIMESTAMPTZ(3)` on PostgreSQL and `DATETIME(3)` holding UTC on
 MySQL.
 
-### Bounds and hashes
+#### Bounds and hashes
 
 Every bounded column has the same bound on both databases and in both libraries, counted in characters (Unicode code points, as
 `VARCHAR(n)` counts them). The store checks a value against its bound **before writing** and refuses one over it with an
@@ -232,7 +257,7 @@ next to it:
 | `snodra_saga_associations` | `assoc_hash` (indexed) | the key's UTF-8 bytes, one zero byte, the value's UTF-8 bytes |
 | `snodra_dead_letters` | `event_key_hash` (indexed with `processor`, `position_num`) | the record key |
 
-### Payloads
+#### Payloads
 
 The outbox payload and every header map are the database's JSON type (`jsonb`, `JSON`): an outbox payload is a JSON object whose
 integers fit in a signed 64-bit integer, at most 100 deep (the store refuses anything else before it writes), and both types keep such integers
@@ -247,7 +272,7 @@ one is 1 + its deepest member: `{"a":1}` is 2; checked on MySQL 8.4.7: depth 100
 is the same on every message store, so the core's check (`checkOutboxPayload`) refuses a payload deeper than 100 with an
 `IllegalArgumentException` before any store sees it, on PostgreSQL and the other stores too.
 
-### Tables
+#### Tables
 
 `snodra_schema`: the schema versions applied (`version` PK, `applied_at` UTC).
 
@@ -318,7 +343,7 @@ Indexes `snodra_deadlines_due (status, due_at)`, `snodra_deadlines_saga (saga_id
 `event_type`; `payload` text; `headers` JSON; `error` `TEXT` (cut to 16 KiB); `attempts`; `first_failed_at`, `last_failed_at`.
 Indexes `(saga_type, last_failed_at)`, `(last_failed_at)`.
 
-## Retention
+### Retention
 
 The MongoDB add-on expires documents through TTL indexes; SQL has none, so this add-on runs a purge every
 `snodra.messaging.store.jdbc.purge-interval` (`JdbcMessageStore.purgeExpired()`, in batches of 1 000 rows, each its own
@@ -327,14 +352,23 @@ failed saga-dispatch entries, fired or cancelled deadlines and saga failures old
 dispatch leases that passed. Pending outbox entries, live sagas and scheduled deadlines are never purged. Every instance runs
 it; concurrent purges delete disjoint rows or nothing.
 
-## Limits
+### Limits
 
 - The character U+0000 is refused in every value the store writes (text, JSON strings, header maps), with the same
   `IllegalArgumentException` on both databases: PostgreSQL cannot store it in text or `jsonb`.
 - The listening connection of the PostgreSQL wake-up is one per store; without a HikariCP DataSource or `JdbcConnectionDetails`
   it is one of the pool's connections most of the time while a relay runs.
 
-## Tests
+## Documentation
+
+The add-on's settings and guarantees: <https://snodra.damoreira.com/docs/add-ons/sql-message-store/>; the message-store
+contract and the SQL reference schema: <https://snodra.damoreira.com/docs/library-authors/message-store-add-ons/>; the
+library's pages: <https://snodra.damoreira.com/docs/messaging/kotlin/>. A complete service on PostgreSQL is
+[`examples/orders-sql`](https://github.com/snodra/snodra-messaging/tree/main/examples/orders-sql).
+
+## Contributing
+
+Branches off `main`, conventional commits, a pull request with a green workflow.
 
 `PostgresMessageStoreConformanceTest` and `MySqlMessageStoreConformanceTest` run the store conformance kit
 (`MessageStoreConformanceTest`, every check) on `postgres:17.7` and `mysql:8.4.7`. On both databases too: the transaction-join
@@ -342,3 +376,15 @@ tests (`joins_datasource_transaction`, `joins_jpa_transaction`), the bounds and 
 concurrent locks of a new processor, lease takeovers, concurrent saga starts), a pool in `auto-commit=false`, the schema (version
 rule, concurrent init, missing rights), the Flyway setup above, and the purge; the wake-up (`notify_wakes_relay_before_poll`) on
 PostgreSQL. `examples/orders-sql` is a service on PostgreSQL with this store and an end-to-end test through the hub.
+
+```sh
+./gradlew :snodra-messaging-jdbc:test
+```
+
+## Releases
+
+Released with every module of the repository, under one version: [Releases](https://github.com/snodra/snodra-messaging#releases).
+
+## License
+
+[Apache-2.0](https://github.com/snodra/snodra-messaging/blob/main/LICENSE) © 2026 Guilherme D'Amoreira.

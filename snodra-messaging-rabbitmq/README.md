@@ -1,12 +1,32 @@
-# snodra-messaging-rabbitmq
+<p align="center">
+  <img alt="Snodra Messaging for Kotlin mascot" src="https://raw.githubusercontent.com/snodra/snodra-messaging/main/docs/assets/brand/svg/snodra-messaging.svg" width="120">
+</p>
+
+<h1 align="center">snodra-messaging-rabbitmq</h1>
+
+<p align="center">
+  The RabbitMQ Streams event store for the Snodra messaging suite.
+</p>
+
+<p align="center">
+  <a href="https://central.sonatype.com/artifact/com.damoreira.snodra/snodra-messaging-rabbitmq"><img alt="maven central" src="https://img.shields.io/maven-central/v/com.damoreira.snodra/snodra-messaging-rabbitmq"></a>
+  <a href="https://snodra.damoreira.com/docs/add-ons/rabbitmq-streams-event-store/"><img alt="docs" src="https://img.shields.io/badge/docs-snodra.damoreira.com-0B5FFF"></a>
+  <a href="https://github.com/snodra/snodra-messaging/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+</p>
+
+---
+
+## What it is
 
 The RabbitMQ Streams event store of `snodra-messaging`: publish, competing subscriptions, replay, lag and a
 dead-letter stream on **RabbitMQ 3.13 or later with the stream plugin** (`rabbitmq_stream`), through the stream protocol
 (port 5552, 5551 with TLS) and the RabbitMQ Stream Java client (`com.rabbitmq:stream-client`). It reads and writes the same
 streams as any other Snodra service on RabbitMQ Streams: the layout on the wire below is the shared one, rule for rule.
 
-```kotlin
-val snodraVersion = "0.6.1" // the latest release
+## Install
+
+```gradle-kotlin-dsl
+val snodraVersion = "0.11.1"
 
 dependencies {
     implementation("com.damoreira.snodra:snodra-messaging:$snodraVersion")
@@ -14,6 +34,22 @@ dependencies {
     implementation("com.damoreira.snodra:snodra-messaging-mongo:$snodraVersion") // or another message store
 }
 ```
+
+**The client version is pinned**: the add-on needs `com.rabbitmq:stream-client` **1.13.1 exactly** and checks it when the store
+is built. Spring Boot's dependency management sets another version (1.6.0 in Boot 4.1), so a Spring Boot service sets the
+property:
+
+```gradle-kotlin-dsl
+extra["rabbit-stream-client.version"] = "1.13.1" // build.gradle.kts, with io.spring.dependency-management
+```
+
+```xml
+<properties><rabbit-stream-client.version>1.13.1</rabbit-stream-client.version></properties> <!-- Maven -->
+```
+
+Without it the startup fails with that line in its message.
+
+## Usage
 
 ```yaml
 snodra:
@@ -26,24 +62,10 @@ snodra:
         url: http://rabbitmq:15672     # enables replay (resets)
 ```
 
-**The client version is pinned**: the add-on needs `com.rabbitmq:stream-client` **1.13.1 exactly** and checks it when the store
-is built. Spring Boot's dependency management sets another version (1.6.0 in Boot 4.1), so a Spring Boot service sets the
-property:
-
-```kotlin
-extra["rabbit-stream-client.version"] = "1.13.1" // build.gradle.kts, with io.spring.dependency-management
-```
-
-```xml
-<properties><rabbit-stream-client.version>1.13.1</rabbit-stream-client.version></properties> <!-- Maven -->
-```
-
-Without it the startup fails with that line in its message.
-
 With the Kafka add-on on the classpath too, `snodra.messaging.event-store=rabbitmq-streams` (or `kafka`) chooses; without it
 the startup fails naming both.
 
-## Create the streams first
+### Create the streams first
 
 The library never creates them. The source as a super stream, with as many partitions as the instances should share (six by
 default, as Kafka's topic), and its dead-letter stream when the dead-letter mode is `event-store`:
@@ -61,7 +83,7 @@ with `{"durable":true,"arguments":{"x-queue-type":"stream"}}`) or by any AMQP cl
 A missing super stream fails the publish (the outbox relay retries it) and the processors' subscriptions (subscribed again after
 a backoff), naming the command above.
 
-## Settings (`snodra.messaging.rabbitmq.*`)
+### Settings (`snodra.messaging.rabbitmq.*`)
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -82,7 +104,7 @@ a backoff), naming the command above.
 
 The source and its dead-letter stream are the core's: `snodra.messaging.events.source` (`snodra.events`) and `<source>.dlt`.
 
-## What it covers
+### What it covers
 
 - **Events go to the super stream's partitions by key** (the stream clients' hash routing), unkeyed events by their id; a key
   always reaches a processor in publish order. Publishing waits for the broker's confirm of each event (at most `confirm-timeout`, 30 s); a
@@ -101,7 +123,7 @@ The source and its dead-letter stream are the core's: `snodra.messaging.events.s
   that API can tell. The store asks it once at startup: it must answer (else the startup fails), and with its metrics off no
   `replay` is declared. Without it, a reset is answered `UNSUPPORTED`.
 
-## The layout on the wire (shared by every Snodra library)
+### The layout on the wire (shared by every Snodra library)
 
 These are rules every Snodra library follows; a program writing snodra's streams must follow them too.
 
@@ -116,7 +138,7 @@ These are rules every Snodra library follows; a program writing snodra's streams
 | Dead letter | the plain stream `<source>.dlt`, with what the core publishes there (the original key, payload, headers and `snodra-dlt-*`) |
 | Connections | named `snodra-messaging` |
 
-## Limits
+### Limits
 
 - **Replay needs the management API**: the stream protocol lists no consumers, so without it nothing can tell whether an instance
   still reads a processor. The API is one URL: with `replay` enabled (`management.url` set) the store cannot open while that node
@@ -139,3 +161,28 @@ These are rules every Snodra library follows; a program writing snodra's streams
 - Segment names (the partitions' suffixes) are at most 128 bytes; a longer one is refused.
 - A reset stores each partition's offset in turn and reads them back: a connection lost half way leaves some moved (the reset
   fails; running it again is safe).
+
+## Documentation
+
+The add-on's settings and guarantees: <https://snodra.damoreira.com/docs/add-ons/rabbitmq-streams-event-store/>; the
+event-store contract and the wire rules: <https://snodra.damoreira.com/docs/library-authors/event-store-add-ons/>; the
+library's pages: <https://snodra.damoreira.com/docs/messaging/kotlin/>.
+
+## Contributing
+
+Branches off `main`, conventional commits, a pull request with a green workflow.
+
+The tests start RabbitMQ (`rabbitmq:4.4.0-management`) through Testcontainers and run the event-store conformance kit
+against it; they need Docker:
+
+```sh
+./gradlew :snodra-messaging-rabbitmq:test
+```
+
+## Releases
+
+Released with every module of the repository, under one version: [Releases](https://github.com/snodra/snodra-messaging#releases).
+
+## License
+
+[Apache-2.0](https://github.com/snodra/snodra-messaging/blob/main/LICENSE) © 2026 Guilherme D'Amoreira.

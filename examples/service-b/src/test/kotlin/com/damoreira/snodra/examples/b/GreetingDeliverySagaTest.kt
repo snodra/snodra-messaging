@@ -25,6 +25,7 @@ class GreetingDeliverySagaTest {
             .expectScheduledDeadline("print-timeout", t0.plusSeconds(30))
     }
 
+    // snippet:begin saga-fixture
     @Test fun `a printed postcard reported by webhook or topic ends the saga and cancels the timeout`() {
         saga().givenEvents(delivered("g1", "webhook-ada"))
             .whenEvent(PostcardPrinted("g1", "webhook-ada"))
@@ -33,6 +34,7 @@ class GreetingDeliverySagaTest {
             .expectDispatchedCommands()
             .expectPublishedEvents()
     }
+    // snippet:end
 
     @Test fun `a printed postcard of another job leaves the saga alone`() {
         saga().givenEvents(delivered("g1", "webhook-ada"))

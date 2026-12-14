@@ -1,0 +1,115 @@
+<p align="center">
+  <img alt="Snodra Messaging for Kotlin mascot" src="https://raw.githubusercontent.com/snodra/snodra-messaging/main/docs/assets/brand/svg/snodra-messaging.svg" width="120">
+</p>
+
+<h1 align="center">snodra-messaging-mongo</h1>
+
+<p align="center">
+  The MongoDB message store for the Snodra messaging suite.
+</p>
+
+<p align="center">
+  <a href="https://central.sonatype.com/artifact/com.damoreira.snodra/snodra-messaging-mongo"><img alt="maven central" src="https://img.shields.io/maven-central/v/com.damoreira.snodra/snodra-messaging-mongo"></a>
+  <a href="https://snodra.damoreira.com/docs/add-ons/mongodb-message-store/"><img alt="docs" src="https://img.shields.io/badge/docs-snodra.damoreira.com-0B5FFF"></a>
+  <a href="https://github.com/snodra/snodra-messaging/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+</p>
+
+---
+
+## What it is
+
+The MongoDB message-store add-on of `snodra-messaging`: `MongoMessageStore` keeps the outbox, the processed-event
+markers, the dead letters, the processor control, the idempotent external calls and the sagas in the service's own
+MongoDB database, in the collections and documents of the shared
+[MongoDB layout](https://snodra.damoreira.com/docs/library-authors/mongodb-layout/) that every Snodra library reads and
+writes. The outbox entry joins the transaction of the service's own document writes, so the state change and the event
+commit together.
+
+## Install
+
+```gradle-kotlin-dsl
+val snodraVersion = "0.11.1"
+
+dependencies {
+    implementation("com.damoreira.snodra:snodra-messaging:$snodraVersion")
+    implementation("com.damoreira.snodra:snodra-messaging-mongo:$snodraVersion")
+    implementation("com.damoreira.snodra:snodra-messaging-kafka:$snodraVersion") // or another event store
+}
+```
+
+It depends on `snodra-messaging` of the same version and brings Spring Boot's Data MongoDB starter. The database must be
+a **replica set** (a single-node one is enough): the store needs MongoDB transactions.
+
+## Usage
+
+With a `MongoTemplate` in the application (Boot's `spring.mongodb.uri`) the store is created, its indexes are made at
+startup and the service's `@Transactional` methods run in MongoDB transactions:
+
+```yaml
+spring:
+  mongodb:
+    uri: mongodb://mongo:27017/orders?replicaSet=rs0   # the Spring Boot 4 key
+```
+
+The add-on provides a `MongoTransactionManager` (unless the application declares one): it is the store's, and it also
+backs the application's `@Transactional` methods, so business writes, outbox entries and markers commit together. Its
+commit reports a write conflict as a transient failure, which the saga runtime retries; an application's own
+`MongoTransactionManager` is kept as it is, without that mapping.
+
+### Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `snodra.messaging.store.type` | the only one | `mongo` chooses this store when another store add-on is on the classpath too; naming another (`jdbc`, `memory`) makes this one step back. Two store add-ons without the setting fail the startup, naming both. A `MessageStore` bean the application defines itself wins over every add-on |
+| `snodra.messaging.store.init-schema` | `true` | Create the indexes at startup (idempotent); `false` when the service creates them itself |
+| `snodra.messaging.outbox.retention` | `7d` | Sent outbox entries are deleted after this |
+| `snodra.messaging.idempotency.retention` | `30d` | Processed-event markers |
+| `snodra.messaging.external.calls.retention` | `30d` | External-call records, after their last update |
+| `snodra.messaging.sagas.ended-retention` | `30d` | Ended sagas |
+| `snodra.messaging.sagas.dispatch-retention` | `7d` | Dispatched saga entries |
+| `snodra.messaging.deadlines.retention` | `7d` | Fired or cancelled deadlines |
+| `snodra.messaging.sagas.failed-retention` | `30d` | What failed for good: saga dispatch entries given up on and parked saga events |
+| `snodra.messaging.events.dead-letter.retention` | `30d` | Dead letters (each carries its `expireAt`) |
+
+The retentions are TTL indexes, so MongoDB's TTL monitor (about every 60 seconds) does the deleting. Give every
+instance sharing a database the same retentions.
+
+### Guarantees
+
+- **Transactions, not a side write.** Writes that belong with the service's (an outbox entry, a marker, the saga state)
+  join the transaction through the `MongoTemplate`'s session; what must commit on its own (dead letters, processor
+  control) is written outside it. A rollback leaves no event and no marker.
+- **The shared layout.** The collections `outbox`, `processed_events`, `dead_letters`, `processor_control`,
+  `external_calls`, `sagas`, `saga_dispatch`, `saga_dispatch_leases`, `deadlines` and `saga_failures`, with no `_class`
+  field: a Kotlin, Rust, Go, Python or TypeScript instance can share one database.
+- **One database per logical service.** Instances share it; two different services keep separate databases, because
+  markers and claims carry no service name.
+- **Every port**: the outbox, the processed-event markers, the dead letters, the processor control, the external calls
+  and the sagas with their dispatch, deadlines and failures. Times are stamped with the application's clock.
+
+## Documentation
+
+The add-on's settings and guarantees: <https://snodra.damoreira.com/docs/add-ons/mongodb-message-store/>; every
+collection, field and index: <https://snodra.damoreira.com/docs/library-authors/mongodb-layout/>; the message-store
+contract: <https://snodra.damoreira.com/docs/library-authors/message-store-add-ons/>; the library's pages:
+<https://snodra.damoreira.com/docs/messaging/kotlin/>. The sandbox services of
+[`examples/`](https://github.com/snodra/snodra-messaging/tree/main/examples) run on it.
+
+## Contributing
+
+Branches off `main`, conventional commits, a pull request with a green workflow.
+
+The tests start a MongoDB replica set through Testcontainers and run the message-store conformance kit against it; they
+need Docker:
+
+```sh
+./gradlew :snodra-messaging-mongo:test
+```
+
+## Releases
+
+Released with every module of the repository, under one version: [Releases](https://github.com/snodra/snodra-messaging#releases).
+
+## License
+
+[Apache-2.0](https://github.com/snodra/snodra-messaging/blob/main/LICENSE) © 2026 Guilherme D'Amoreira.
