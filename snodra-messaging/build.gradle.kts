@@ -112,6 +112,17 @@ publishing {
     }
 }
 
+// ReadmeTest reads the READMEs and the snippet regions of the examples and the modules' tests: they are inputs, so an edit
+// to one of them runs the test again instead of taking an up-to-date or cached result.
+tasks.test {
+    inputs.files(
+        rootProject.fileTree(rootProject.projectDir) {
+            include("README.md", "*/README.md", "examples/**/*.kt", "*/src/test/**/*.kt")
+            exclude("**/build/**")
+        },
+    ).withPropertyName("readmeSources").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 // src/main/proto/hub.proto must stay byte-identical to snodra-server's proto/hub.proto (same check as
 // scripts/check-proto-sync.sh). Skipped with a log line when the sibling checkout is absent (e.g. the examples
 // Docker build, which copies only this repo).
