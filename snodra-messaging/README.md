@@ -48,8 +48,9 @@ dependencies {
 ```
 
 It needs Java 25, Spring Boot 4 and Kotlin 2.4, and brings `snodra-messaging-api`, kotlinx-coroutines and Spring's
-transactions with it; the gRPC client is inside. The event stores, the message stores and the testing kits are separate
-modules of the same version: [the add-ons](https://github.com/snodra/snodra-messaging#add-ons).
+transactions with it, and its own gRPC client as runtime dependencies (grpc-java with its shaded Netty transport,
+grpc-kotlin and protobuf). The event stores, the message stores and the testing kits are separate modules of the same
+version: [the add-ons](https://github.com/snodra/snodra-messaging#add-ons).
 
 ## A message type
 

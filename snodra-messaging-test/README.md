@@ -45,7 +45,7 @@ dependencies {
 }
 ```
 
-It depends on `snodra-messaging` of the same version and brings JUnit 5's API, the Testcontainers modules for Kafka,
+It depends on `snodra-messaging` of the same version and brings JUnit Jupiter's API, the Testcontainers modules for Kafka,
 MongoDB, PostgreSQL and MySQL, and gRPC's in-process transport.
 
 ## Usage

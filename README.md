@@ -208,7 +208,8 @@ CI then builds the Maven Central bundle with that version and checks it. It tags
 the build takes it from the tag, so there is no release commit. Once Maven Central has the version, the release
 workflow writes it into the install lines of this README and of every module README (`scripts/readme-versions.sh`) and
 pushes them to `main` as `docs: install lines at X.Y.Z`, which releases nothing. Pull before you push: `main` then
-carries that commit.
+carries that commit. A run waiting in the queue meanwhile still releases its own commit: CI does not count those
+commits as a newer push (`scripts/main-moved.sh`).
 
 - Below 1.0.0, any `type!:` subject and any line starting `BREAKING CHANGE:` count as a minor, never a
   major. 1.0.0 is declared by hand.
