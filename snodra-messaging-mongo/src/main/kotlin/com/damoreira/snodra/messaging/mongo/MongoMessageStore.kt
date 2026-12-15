@@ -15,6 +15,7 @@ import org.springframework.data.mongodb.MongoTransactionManager
 import org.springframework.data.mongodb.core.MongoExceptionTranslator
 import org.springframework.data.mongodb.core.MongoTemplate
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Clock
 import java.time.Duration
 
@@ -105,8 +106,23 @@ class MongoMessageStore(
     }
 }
 
-/** The collection a write joining the caller's transaction goes to: the session-aware database of the template. */
-internal fun MongoTemplate.joined(name: String): MongoCollection<Document> = getCollection(name)
+/**
+ * The collection a write joining the caller's transaction goes to: the session-aware database of the template. A transaction
+ * active on the thread that is not on this template's database (another MongoDB store's, another database's, a JDBC or JPA
+ * manager's) is refused ([IllegalStateException]), as the SQL store refuses one that does not hold its connection: the write
+ * would otherwise run outside it and commit whatever the caller's transaction does. From an ended transaction's completion
+ * callbacks (synchronization no longer active) the write commits on its own.
+ */
+internal fun MongoTemplate.joined(name: String): MongoCollection<Document> {
+    check(
+        !TransactionSynchronizationManager.isActualTransactionActive() || !TransactionSynchronizationManager.isSynchronizationActive() ||
+            TransactionSynchronizationManager.hasResource(mongoDatabaseFactory),
+    ) {
+        "A transaction is active, but it is not the MongoDB message store's: the outbox and the markers would not commit or roll back " +
+            "with it. Run the store's writes under its own MongoTransactionManager (the store's transactions), over the same MongoDatabaseFactory."
+    }
+    return getCollection(name)
+}
 
 /** The collection a write that commits on its own goes to: the factory's plain database, never bound to a transaction. */
 internal fun MongoTemplate.independent(name: String): MongoCollection<Document> = mongoDatabaseFactory.mongoDatabase.getCollection(name)
