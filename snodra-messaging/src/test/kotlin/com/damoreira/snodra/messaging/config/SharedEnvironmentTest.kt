@@ -322,6 +322,8 @@ class SharedEnvironmentTest {
         // A URI the conversion itself refuses, at binding.
         val unparsable = startupFailure(*base, "SNODRA_SERVER_OAUTH2_TOKEN_URI" to "http://[bad/token", "SNODRA_SERVER_OAUTH2_CLIENT_SECRET" to "s3cret")
         assertTrue("SNODRA_SERVER_OAUTH2_TOKEN_URI" in unparsable, unparsable)
+        val https = startupFailure(*base, "SNODRA_SERVER_ADDRESS" to "https://hub:7000")
+        assertTrue("SNODRA_SERVER_ADDRESS" in https && "https://hub:7000" in https, https)
         // What Boot prints at a failed startup (its failure analysis of the binding error) names it too.
         val failure = assertFailsWith<Throwable> { start(variables = mapOf(*base, "SNODRA_SERVER_LOAD_FACTOR" to "-1")).close() }
         val analysis = run {

@@ -3,6 +3,7 @@ package com.damoreira.snodra.messaging.hub
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class HubTargetsTest {
 
@@ -31,6 +32,17 @@ class HubTargetsTest {
         for (bad in listOf("", " , ", "static://", "dns:///snodra-server", "dns:///:7000", "dns:///hub:0", "dns:///hub:x", "dns://authority/hub:7000")) {
             assertFailsWith<IllegalArgumentException>(bad) { HubTargets.parse(bad) }
         }
+    }
+
+    @Test fun anHttpsAddressIsRefusedAtStartup() {
+        for (bad in listOf("https://hub:7000", "http://hub:7000", "grpc://hub:7000", "hub-1:7000,https://hub-2:7000", "static://https://hub:7000", "unix:///tmp/hub.sock", "dns:///hub:7000/x")) {
+            val e = assertFailsWith<IllegalArgumentException>(bad) { HubTargets.parse(bad) }
+            assertTrue("snodra.messaging.hub.address" in e.message.orEmpty() && bad.trim().split(',').last().removePrefix("static://") in e.message.orEmpty(), e.message)
+        }
+        for (bad in listOf("hub", "hub:", "hub:0", "hub:65536", "hub:x", ":7000")) {
+            assertFailsWith<IllegalArgumentException>(bad) { HubTargets.parse(bad) }
+        }
+        assertEquals(HubTargets.Static(listOf("[::1]:7000", "hub:65535")), HubTargets.parse("[::1]:7000,hub:65535"))
     }
 
     @Test fun `resolved addresses become host-port targets`() {

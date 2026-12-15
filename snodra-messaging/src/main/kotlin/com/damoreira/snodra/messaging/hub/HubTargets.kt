@@ -13,6 +13,9 @@ import java.net.InetAddress
  * - `host-1:7000,static://host-2:7000`: one hub per entry (blank entries and repeats are dropped, order kept).
  * - `dns:///name:port`: every address `name` resolves to is a hub (`ip:port`), re-resolved every 30 s; it cannot be
  *   combined with other entries, and the port is required. Only one address family is used ([pickAddresses]).
+ *
+ * Anything else is refused naming the setting: another scheme (`http://`, `https://`, `grpc://`), a path, an entry without
+ * a port from 1 to 65535. An address never turns TLS on or off: that is `hub.tls.enabled` alone.
  */
 sealed interface HubTargets {
     data class Static(val targets: List<String>) : HubTargets {
@@ -27,6 +30,10 @@ sealed interface HubTargets {
         private const val STATIC = "static://"
         private const val DNS = "dns:"
         private const val DNS_PREFIX = "dns:///"
+        private const val ACCEPTED_FORMS = "a comma list of host:port, static://host:port,..., or one dns:///name:port"
+
+        /** One static entry: a host name or IPv4 address, or an IPv6 address in brackets, then `:port`; no scheme, no path. */
+        private val HOST_PORT = Regex("""(\[[0-9A-Za-z:.%]+]|[^\s:/\[\]@?#]+):(\d{1,5})""")
 
         /** @throws IllegalArgumentException for an empty, malformed or mixed address */
         fun parse(address: String): HubTargets {
@@ -38,6 +45,13 @@ sealed interface HubTargets {
             }
             val targets = entries.map { it.removePrefix(STATIC).trim() }
             require(targets.none(String::isEmpty)) { "snodra.messaging.hub.address has an empty target: '$address'" }
+            for (target in targets) {
+                val port = HOST_PORT.matchEntire(target)?.groupValues?.get(2)?.toIntOrNull()
+                require(port != null && port in 1..65_535) {
+                    "snodra.messaging.hub.address: '$target' is not host:port with a port from 1 to 65535; " +
+                        "the accepted forms are $ACCEPTED_FORMS (TLS comes from snodra.messaging.hub.tls.enabled, never from the address)"
+                }
+            }
             return Static(targets.distinct())
         }
 
@@ -48,7 +62,7 @@ sealed interface HubTargets {
             require(colon > 0) { "snodra.messaging.hub.address: expected dns:///name:port (port required), was '$entry'" }
             val host = rest.substring(0, colon)
             val port = rest.substring(colon + 1).toIntOrNull()
-            require(host.isNotBlank() && '/' !in host) { "snodra.messaging.hub.address: bad host in '$entry'" }
+            require(host.isNotBlank() && '/' !in host && !host.any(Char::isWhitespace)) { "snodra.messaging.hub.address: bad host in '$entry'" }
             require(port != null && port in 1..65_535) { "snodra.messaging.hub.address: bad port in '$entry'" }
             return Dns(host, port)
         }
