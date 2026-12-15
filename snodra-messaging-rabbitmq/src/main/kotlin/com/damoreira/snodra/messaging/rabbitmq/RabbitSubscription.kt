@@ -368,6 +368,7 @@ internal class RabbitSubscription private constructor(
             // A segment revoked meanwhile, or an offset not handed out in this activation: ignored (the delivery comes again to
             // whoever reads the partition).
             val part = parts.firstOrNull { it.segment == segment } ?: return
+            belowHead(part, offset)
             if (!part.ack(offset)) return
             part.unstored++
             part.takeIf { it.unstored >= settings.offsetStoreMessages }
@@ -377,8 +378,24 @@ internal class RabbitSubscription private constructor(
 
     override fun redeliver(segment: String, position: String) {
         val from = offsetOf(position)
-        lock.withLock { parts.firstOrNull { it.segment == segment && it.active }?.redeliver(from) }
+        lock.withLock {
+            val part = parts.firstOrNull { it.segment == segment && it.active } ?: return
+            belowHead(part, from)
+            // A redelivery only moves back: the next position itself changes nothing, one ahead of it would skip the deliveries between.
+            val next = part.ready.firstOrNull()?.position?.toLong() ?: part.next
+            if (from > next) {
+                throw EventStoreException.Invalid("position $from is ahead of the next position $next of segment $segment: a redelivery only moves back")
+            }
+            if (from == next) return
+            part.redeliver(from)
+        }
         signal.trySend(Unit)
+    }
+
+    /** Under [lock]: [EventStoreException.Invalid] when [offset] is at or past [part]'s head, as far as this subscription knows it. */
+    private fun belowHead(part: PartState, offset: Long) {
+        val head = maxOf(part.head ?: 0, part.next)
+        if (offset >= head) throw EventStoreException.Invalid("position $offset is at or past the head $head of segment ${part.segment}")
     }
 
     override fun pause() {

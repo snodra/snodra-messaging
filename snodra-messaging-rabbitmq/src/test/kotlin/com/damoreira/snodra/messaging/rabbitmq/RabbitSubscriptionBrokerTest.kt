@@ -52,6 +52,34 @@ class RabbitSubscriptionBrokerTest {
     }
 
     @Test
+    fun anAckPastTheHeadOrARedeliverAheadIsRefused() = runBlocking {
+        val stream = fresh("bounds")
+        RabbitBroker.stream(stream)
+        RabbitEventStore(RabbitBroker.settings(management = false)).use { store ->
+            repeat(3) { store.publish(event(stream, "k")) }
+            val sub = store.subscribe(SubscriptionSpec("svc.bounds", stream))
+            val first = deliveries(sub, 1, ack = false).single()
+            assertEquals("0", first.position)
+            withTimeoutOrNull(1_000) { while (sub.segments().single().head != "3") kotlinx.coroutines.delay(20) }
+            assertEquals("3", sub.segments().single().head, "every event of the stream received")
+            for (position in listOf("3", "9")) {
+                val ack = org.junit.jupiter.api.Assertions.assertThrows(com.damoreira.snodra.messaging.eventstore.EventStoreException.Invalid::class.java) {
+                    sub.ack("0", position)
+                }
+                assertEquals("invalid: position $position is at or past the head 3 of segment 0", ack.message)
+            }
+            val ahead = org.junit.jupiter.api.Assertions.assertThrows(com.damoreira.snodra.messaging.eventstore.EventStoreException.Invalid::class.java) {
+                sub.redeliver("0", "2")
+            }
+            assertEquals("invalid: position 2 is ahead of the next position 1 of segment 0: a redelivery only moves back", ahead.message)
+            sub.redeliver("0", "1") // the next one itself: nothing changes
+            sub.redeliver("0", "0") // back: 0 again, then 1 and 2, each once
+            assertEquals(listOf("0", "1", "2"), deliveries(sub, 3).map { it.position })
+            sub.close()
+        }
+    }
+
+    @Test
     fun `acknowledgements are stored every so many and at close, not one by one`() = runBlocking {
         val stream = fresh("periodic")
         RabbitBroker.stream(stream)
