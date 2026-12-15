@@ -91,6 +91,19 @@ class SagaAutoConfigurationTest {
         }
     }
 
+    class DefaultResetOnly {
+        @com.damoreira.snodra.messaging.handler.ResetHandler fun clear() {}
+    }
+
+    @Test fun aResetHandlerOfDefaultWithASagaButNoEventHandlerStarts() {
+        runner.withUserConfiguration(SagaScanConfig::class.java).withBean(DefaultResetOnly::class.java).run { context ->
+            assertEquals(null, context.startupFailure, "default runs for the saga, so its reset handler runs")
+        }
+        runner.withUserConfiguration(EmptyScanConfig::class.java).withBean(DefaultResetOnly::class.java).run { context ->
+            assertNotNull(context.startupFailure, "without the saga it would never run")
+        }
+    }
+
     @Test fun `a @Saga class brings the runtime, relay and scheduler`() {
         runner.withUserConfiguration(SagaScanConfig::class.java).run { context ->
             assertEquals(null, context.startupFailure)
