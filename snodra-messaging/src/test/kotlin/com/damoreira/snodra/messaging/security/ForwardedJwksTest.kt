@@ -29,9 +29,9 @@ class ForwardedJwksTest {
     private class Key(val kid: String) {
         val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val jwk: RSAKey = RSAKey.Builder(pair.public as RSAPublicKey).keyID(kid).build()
-        fun token(): String = SignedJWT(
+        fun token(issuer: String? = null): String = SignedJWT(
             JWSHeader.Builder(JWSAlgorithm.RS256).keyID(kid).build(),
-            JWTClaimsSet.Builder().subject("u-1").issueTime(Date()).expirationTime(Date(System.currentTimeMillis() + 300_000)).build(),
+            JWTClaimsSet.Builder().subject("u-1").issuer(issuer).issueTime(Date()).expirationTime(Date(System.currentTimeMillis() + 300_000)).build(),
         ).apply { sign(RSASSASigner(pair.private as RSAPrivateKey)) }.serialize()
     }
 
@@ -42,6 +42,10 @@ class ForwardedJwksTest {
     private val hits = AtomicInteger()
     private val redirectHits = AtomicInteger()
     private val now = AtomicLong(0)
+    private val discoveryHits = AtomicInteger()
+    private val discoveryStatus = AtomicInteger(200)
+    private val discoveryDelayMs = AtomicLong(0)
+    private fun issuer() = "http://127.0.0.1:${server.address.port}/realm"
 
     init {
         server.createContext("/jwks") { exchange ->
@@ -59,6 +63,18 @@ class ForwardedJwksTest {
         server.createContext("/redirected") { exchange ->
             redirectHits.incrementAndGet()
             exchange.sendResponseHeaders(500, -1)
+            exchange.close()
+        }
+        server.createContext("/realm/.well-known/openid-configuration") { exchange ->
+            discoveryHits.incrementAndGet()
+            Thread.sleep(discoveryDelayMs.get())
+            val body = """{"issuer":"${issuer()}","jwks_uri":"http://127.0.0.1:${server.address.port}/jwks"}""".toByteArray()
+            exchange.sendResponseHeaders(discoveryStatus.get(), if (discoveryStatus.get() == 200) body.size.toLong() else -1)
+            if (discoveryStatus.get() == 200) exchange.responseBody.use { it.write(body) } else exchange.close()
+        }
+        server.createContext("/movedrealm/.well-known/openid-configuration") { exchange ->
+            exchange.responseHeaders.add("Location", "${issuer()}/.well-known/openid-configuration")
+            exchange.sendResponseHeaders(302, -1)
             exchange.close()
         }
         server.start()
@@ -152,5 +168,65 @@ class ForwardedJwksTest {
             .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.damoreira.snodra.messaging.config.ForwardedJwksAutoConfiguration::class.java))
             .withPropertyValues("spring.security.oauth2.resourceserver.jwt.jwk-set-uri=${url("/jwks")}")
             .run { context -> assertEquals("u-1", context.getBean(org.springframework.security.oauth2.jwt.JwtDecoder::class.java).decode(k1.token()).subject) }
+    }
+
+    private fun discovering(issuer: String = issuer(), timeout: Duration = Duration.ofSeconds(5)) =
+        ForwardedJwks.discovering(issuer, fetchTimeout = timeout, nanoTime = { now.get() })
+
+    @Test fun anIssuerAloneDiscoversTheJwks() {
+        val k1 = Key("k1")
+        published.set(listOf(k1))
+        val decoder = ForwardedJwks.decoder(discovering(), issuer = issuer())
+        assertEquals("u-1", decoder.decode(k1.token(issuer())).subject)
+        assertEquals("u-1", decoder.decode(k1.token(issuer())).subject)
+        assertEquals(1, discoveryHits.get(), "discovered once")
+        assertEquals(1, hits.get())
+        assertFailsWith<JwtException>("the issuer is still checked") { decoder.decode(k1.token("https://elsewhere.test")) }
+    }
+
+    @Test fun aFailedDiscoveryIsRetriedOnTheReconnectBackoff() {
+        val k1 = Key("k1")
+        published.set(listOf(k1))
+        discoveryStatus.set(503)
+        val decoder = ForwardedJwks.decoder(discovering(), issuer = issuer())
+        assertFailsWith<JwtException> { decoder.decode(k1.token(issuer())) }
+        advance(Duration.ofMillis(499))
+        assertFailsWith<JwtException> { decoder.decode(k1.token(issuer())) }
+        assertEquals(1, discoveryHits.get(), "no new discovery before 500 ms")
+        advance(Duration.ofMillis(1))
+        assertFailsWith<JwtException> { decoder.decode(k1.token(issuer())) }
+        assertEquals(2, discoveryHits.get())
+        advance(Duration.ofMillis(999))
+        assertFailsWith<JwtException> { decoder.decode(k1.token(issuer())) }
+        assertEquals(2, discoveryHits.get(), "then 1 s")
+        discoveryStatus.set(200)
+        advance(Duration.ofMillis(1))
+        assertEquals("u-1", decoder.decode(k1.token(issuer())).subject)
+        assertEquals(0, hits.get() - 1, "the keys fetched once discovery worked")
+    }
+
+    @Test fun discoveryFollowsNoRedirectAndIsBounded() {
+        val moved = "http://127.0.0.1:${server.address.port}/movedrealm"
+        assertFailsWith<JwtException> { ForwardedJwks.decoder(discovering(moved)).decode(Key("k1").token(moved)) }
+        assertEquals(0, discoveryHits.get(), "the redirect is not followed")
+        discoveryDelayMs.set(3_000)
+        val started = System.nanoTime()
+        assertFailsWith<JwtException> { ForwardedJwks.decoder(discovering(timeout = Duration.ofMillis(500))).decode(Key("k1").token(issuer())) }
+        assertTrue(System.nanoTime() - started < 2_000_000_000L, "cut at the bound")
+    }
+
+    @Test fun theIssuerAloneGivesTheBoundedDecoder() {
+        val k1 = Key("k1")
+        published.set(listOf(k1))
+        org.springframework.boot.test.context.runner.ApplicationContextRunner()
+            .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.damoreira.snodra.messaging.config.ForwardedJwksAutoConfiguration::class.java))
+            .withPropertyValues("spring.security.oauth2.resourceserver.jwt.issuer-uri=${issuer()}")
+            .run { context ->
+                assertEquals(0, discoveryHits.get(), "nothing is fetched at startup: a JWKS that is down does not stop the service")
+                val decoder = context.getBean(org.springframework.security.oauth2.jwt.JwtDecoder::class.java)
+                assertEquals("u-1", decoder.decode(k1.token(issuer())).subject)
+                assertFailsWith<JwtException> { decoder.decode(k1.token("https://elsewhere.test")) }
+                assertEquals(1, discoveryHits.get())
+            }
     }
 }

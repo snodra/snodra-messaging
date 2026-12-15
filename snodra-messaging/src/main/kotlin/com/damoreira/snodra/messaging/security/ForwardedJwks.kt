@@ -34,15 +34,32 @@ import java.util.concurrent.TimeoutException
  *   [refreshInterval] (30 s): a token arriving sooner is checked against the keys there are, and fails;
  * - a first load that fails is tried again on the reconnect backoff ([retryMin] doubling up to [retryMax]: 500 ms to 5 s);
  *   until a load succeeds every token fails verification.
+ *
+ * Made [discovering] an issuer, it first reads `jwks_uri` from `<issuer>/.well-known/openid-configuration`, with the same
+ * bound, no redirect and the same backoff after a failure (a discovery that failed is a first load that failed); the
+ * document's `issuer` must be the configured one.
  */
-class ForwardedJwks(
-    private val uri: URI,
+class ForwardedJwks private constructor(
+    @Volatile private var uri: URI?,
+    private val issuer: String?,
     private val fetchTimeout: Duration = Duration.ofSeconds(5),
     private val refreshInterval: Duration = Duration.ofSeconds(30),
     private val retryMin: Duration = Duration.ofMillis(500),
     private val retryMax: Duration = Duration.ofSeconds(5),
     private val nanoTime: () -> Long = System::nanoTime,
 ) : JWKSource<SecurityContext> {
+    constructor(
+        uri: URI,
+        fetchTimeout: Duration = Duration.ofSeconds(5),
+        refreshInterval: Duration = Duration.ofSeconds(30),
+        retryMin: Duration = Duration.ofMillis(500),
+        retryMax: Duration = Duration.ofSeconds(5),
+        nanoTime: () -> Long = System::nanoTime,
+    ) : this(uri, null, fetchTimeout, refreshInterval, retryMin, retryMax, nanoTime)
+
+    /** What is fetched, for the logs: the JWKS address, or the issuer whose JWKS is still to be discovered. */
+    private val where: String get() = uri?.toString() ?: "the issuer $issuer"
+
     private val log = LoggerFactory.getLogger(ForwardedJwks::class.java)
     private val client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(fetchTimeout).build()
 
@@ -65,7 +82,7 @@ class ForwardedJwks(
         val fresh = synchronized(lock) {
             val current = keys
             if (current !== held && current != null) return@synchronized current // another call loaded meanwhile
-            if (!due(current == null)) return current?.let(selector::select) ?: throw KeySourceException("the JWKS at $uri is not loaded yet")
+            if (!due(current == null)) return current?.let(selector::select) ?: throw KeySourceException("the JWKS of $where is not loaded yet")
             load()
         }
         return selector.select(fresh)
@@ -89,7 +106,8 @@ class ForwardedJwks(
         if (keys == null) lastFetch = nanoTime() else lastRefresh = nanoTime()
         fetches++
         try {
-            val loaded = JWKSet.parse(fetch())
+            val target = uri ?: discover().also { uri = it }
+            val loaded = JWKSet.parse(fetch(target))
             keys = loaded
             failures = 0
             return loaded
@@ -97,16 +115,26 @@ class ForwardedJwks(
             val held = keys
             if (held == null) {
                 failures++
-                log.warn("The JWKS at {} could not be fetched: forwarded tokens are refused, trying again in {} ({})", uri, DurationText.of(backoff()), e.toString())
-                throw KeySourceException("the JWKS at $uri could not be fetched: ${e.message}", e)
+                log.warn("The JWKS of {} could not be fetched: forwarded tokens are refused, trying again in {} ({})", where, DurationText.of(backoff()), e.toString())
+                throw KeySourceException("the JWKS of $where could not be fetched: ${e.message}", e)
             }
-            log.warn("The JWKS at {} could not be refreshed: keeping the keys loaded before ({})", uri, e.toString())
+            log.warn("The JWKS of {} could not be refreshed: keeping the keys loaded before ({})", where, e.toString())
             return held
         }
     }
 
-    private fun fetch(): String {
-        val request = HttpRequest.newBuilder(uri).timeout(fetchTimeout).header("Accept", "application/json, application/jwk-set+json").GET().build()
+    /** The `jwks_uri` of [issuer]'s OpenID configuration. */
+    private fun discover(): URI {
+        val configured = issuer!!
+        val document = com.nimbusds.jose.util.JSONObjectUtils.parse(fetch(URI.create(configured.trimEnd('/') + "/.well-known/openid-configuration"), "OpenID configuration"))
+        val named = document["issuer"] as? String
+        check(named == null || named == configured) { "the OpenID configuration names the issuer '$named', not '$configured'" }
+        val jwks = document["jwks_uri"] as? String ?: throw IllegalStateException("the OpenID configuration of $configured has no jwks_uri")
+        return URI.create(jwks)
+    }
+
+    private fun fetch(target: URI, what: String = "JWKS"): String {
+        val request = HttpRequest.newBuilder(target).timeout(fetchTimeout).header("Accept", "application/json, application/jwk-set+json").GET().build()
         val response = try {
             client.sendAsync(request, HttpResponse.BodyHandlers.ofString()).get(fetchTimeout.toMillis(), TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
@@ -114,11 +142,21 @@ class ForwardedJwks(
         } catch (e: ExecutionException) {
             throw IllegalStateException(e.cause?.toString() ?: e.toString(), e.cause)
         }
-        if (response.statusCode() != 200) throw IllegalStateException("the JWKS endpoint answered HTTP ${response.statusCode()} (a redirect is not followed)")
+        if (response.statusCode() != 200) throw IllegalStateException("the $what endpoint answered HTTP ${response.statusCode()} (a redirect is not followed)")
         return response.body()
     }
 
     companion object {
+        /** The keys of [issuer], their address discovered from its OpenID configuration on the first load. */
+        fun discovering(
+            issuer: String,
+            fetchTimeout: Duration = Duration.ofSeconds(5),
+            refreshInterval: Duration = Duration.ofSeconds(30),
+            retryMin: Duration = Duration.ofMillis(500),
+            retryMax: Duration = Duration.ofSeconds(5),
+            nanoTime: () -> Long = System::nanoTime,
+        ): ForwardedJwks = ForwardedJwks(null, issuer, fetchTimeout, refreshInterval, retryMin, retryMax, nanoTime)
+
         /**
          * A [JwtDecoder] verifying with the keys of [jwkSetUri] fetched by [ForwardedJwks]: [algorithms] (RS256 by default), the
          * expiry, and the issuer when [issuer] is given.
