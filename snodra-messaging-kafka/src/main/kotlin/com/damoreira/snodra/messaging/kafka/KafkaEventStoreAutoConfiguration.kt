@@ -3,6 +3,7 @@ package com.damoreira.snodra.messaging.kafka
 import com.damoreira.snodra.messaging.config.ConditionalOnNoApplicationEventStore
 import com.damoreira.snodra.messaging.config.EventsAutoConfiguration
 import com.damoreira.snodra.messaging.config.ExternalAutoConfiguration
+import com.damoreira.snodra.messaging.config.SharedEnvironment
 import com.damoreira.snodra.messaging.config.SnodraMessagingAutoConfiguration
 import com.damoreira.snodra.messaging.config.SnodraMessagingProperties
 import com.damoreira.snodra.messaging.eventstore.EventStore
@@ -19,6 +20,7 @@ import org.springframework.context.annotation.Condition
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
 import org.springframework.core.type.AnnotatedTypeMetadata
 
 /**
@@ -38,7 +40,8 @@ class KafkaEventStoreAutoConfiguration {
     @Bean
     @ConditionalOnNoApplicationEventStore
     @ConditionalOnProperty(name = ["snodra.messaging.event-store"], havingValue = KafkaEventStore.NAME, matchIfMissing = true)
-    fun kafkaEventStore(properties: KafkaProperties): KafkaEventStore = KafkaEventStore(properties.toSettings())
+    fun kafkaEventStore(properties: KafkaProperties, environment: Environment): KafkaEventStore =
+        KafkaEventStore(SharedEnvironment.explaining(environment) { properties.toSettings() })
 
     /** The partner topics, by source name; only when one is configured. */
     @Bean

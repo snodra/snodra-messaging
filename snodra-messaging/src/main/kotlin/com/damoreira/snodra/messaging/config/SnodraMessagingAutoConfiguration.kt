@@ -149,6 +149,11 @@ class SnodraMessagingAutoConfiguration {
         @Bean
         fun snodraRemovedPropertiesGuard(environment: Environment) = RemovedPropertiesGuard(environment)
 
+        /** A binding failure of a property a shared variable set names that variable. */
+        @JvmStatic
+        @Bean
+        fun snodraSharedVariableBindHandlerAdvisor(environment: Environment) = SharedVariableBindHandlerAdvisor(environment)
+
         /** Two event-store add-ons without `snodra.messaging.event-store` fail the startup before any bean exists. */
         @JvmStatic
         @Bean

@@ -301,6 +301,60 @@ class SharedEnvironmentTest {
         }
     }
 
+    // --- a value that parses but breaks its setting's rule: the startup failure names the variable ---
+
+    private fun startupFailure(vararg variables: Pair<String, String>): String {
+        val failure = assertFailsWith<Throwable> { start(variables = mapOf(*variables)).close() }
+        return generateSequence(failure) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+    }
+
+    @Test fun aConstraintFailureNamesTheSharedVariable() {
+        val base = arrayOf("SNODRA_SERVICE_NAME" to "orders", "SNODRA_EVENTS_CONSUMER_ENABLED" to "false", "SNODRA_OUTBOX_ENABLED" to "false")
+        val load = startupFailure(*base, "SNODRA_SERVER_LOAD_FACTOR" to "-1")
+        assertTrue("SNODRA_SERVER_LOAD_FACTOR" in load && "load-factor" in load, load)
+        val lease = startupFailure(*base, "SNODRA_OUTBOX_LEASE_MS" to "1000")
+        assertTrue("SNODRA_OUTBOX_LEASE_MS" in lease && "outbox.lease" in lease, lease)
+        val unitLease = startupFailure(*base, "SNODRA_OUTBOX_LEASE" to "1s")
+        assertTrue(Regex("SNODRA_OUTBOX_LEASE(?!_MS)").containsMatchIn(unitLease), unitLease)
+        val uri = startupFailure(*base, "SNODRA_SERVER_OAUTH2_TOKEN_URI" to "http://a b/token", "SNODRA_SERVER_OAUTH2_CLIENT_SECRET" to "s3cret")
+        assertTrue("SNODRA_SERVER_OAUTH2_TOKEN_URI" in uri, uri)
+        assertFalse("s3cret" in uri, uri)
+        // A URI the conversion itself refuses, at binding.
+        val unparsable = startupFailure(*base, "SNODRA_SERVER_OAUTH2_TOKEN_URI" to "http://[bad/token", "SNODRA_SERVER_OAUTH2_CLIENT_SECRET" to "s3cret")
+        assertTrue("SNODRA_SERVER_OAUTH2_TOKEN_URI" in unparsable, unparsable)
+        // What Boot prints at a failed startup (its failure analysis of the binding error) names it too.
+        val failure = assertFailsWith<Throwable> { start(variables = mapOf(*base, "SNODRA_SERVER_LOAD_FACTOR" to "-1")).close() }
+        val analysis = run {
+            val bind = generateSequence(failure) { it.cause }.filterIsInstance<org.springframework.boot.context.properties.bind.BindException>().first()
+            val analyzer = Class.forName("org.springframework.boot.diagnostics.analyzer.BindFailureAnalyzer").getDeclaredConstructor()
+                .apply { isAccessible = true }.newInstance() as org.springframework.boot.diagnostics.FailureAnalyzer
+            analyzer.analyze(bind)!!
+        }
+        assertTrue("SNODRA_SERVER_LOAD_FACTOR" in analysis.description, analysis.description)
+        // A property set in application.yaml is still named as a property only.
+        val property = assertFailsWith<Throwable> {
+            start(variables = mapOf(*base), properties = arrayOf("snodra.messaging.hub.load-factor=-1")).close()
+        }.let { f -> generateSequence(f) { it.cause }.joinToString(" | ") { it.message.orEmpty() } }
+        assertTrue("snodra.messaging.hub.load-factor" in property && "SNODRA_SERVER_LOAD_FACTOR" !in property, property)
+    }
+
+    @Test fun theSharedSourceRecordsEachVariableAsTheOrigin() {
+        val env = applied("SNODRA_SERVER_LOAD_FACTOR" to "150", "SNODRA_OUTBOX_LEASE" to "3m", "SNODRA_SERVER_TAGS" to "Zone=a")
+        val source = env.propertySources.get(SharedEnvironment.NAME) as org.springframework.boot.origin.OriginLookup<String>
+        assertEquals("environment variable SNODRA_SERVER_LOAD_FACTOR", source.getOrigin("snodra.messaging.hub.load-factor").toString())
+        assertEquals("environment variable SNODRA_OUTBOX_LEASE", source.getOrigin("snodra.messaging.outbox.lease").toString())
+        assertEquals("environment variable SNODRA_SERVER_TAGS", source.getOrigin("snodra.messaging.hub.tags[Zone]").toString())
+        assertEquals("150", env.getProperty("snodra.messaging.hub.load-factor"))
+    }
+
+    @Test fun anApplicationDefaultYieldsToTheSharedVariable() {
+        val env = environment("SNODRA_OUTBOX_POLL_INTERVAL_MS" to "200").apply {
+            propertySources.addLast(MapPropertySource("defaultProperties", mapOf("snodra.messaging.outbox.poll-interval" to "1s")))
+        }
+        SharedEnvironment().postProcessEnvironment(env, SpringApplication())
+        assertEquals(Duration.ofMillis(200), env.bound("snodra.messaging.outbox.poll-interval", Duration::class.java))
+    }
+
     // --- a whole application, configured from the shared names alone ---
 
     @Test fun aContextStartsFromSharedNamesOnly() {

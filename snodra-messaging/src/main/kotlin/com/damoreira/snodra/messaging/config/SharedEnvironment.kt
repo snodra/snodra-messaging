@@ -3,11 +3,23 @@ package com.damoreira.snodra.messaging.config
 import org.springframework.boot.EnvironmentPostProcessor
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor
+import org.springframework.boot.context.properties.ConfigurationPropertiesBindHandlerAdvisor
+import org.springframework.boot.context.properties.bind.AbstractBindHandler
+import org.springframework.boot.context.properties.bind.BindContext
+import org.springframework.boot.context.properties.bind.BindException
+import org.springframework.boot.context.properties.bind.BindHandler
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources
+import org.springframework.boot.env.OriginTrackedMapPropertySource
+import org.springframework.boot.origin.Origin
+import org.springframework.boot.origin.OriginLookup
+import org.springframework.boot.origin.OriginTrackedValue
+import org.springframework.core.env.Environment
 import org.springframework.core.Ordered
 import org.springframework.core.env.ConfigurableEnvironment
-import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.io.support.SpringFactoriesLoader
 import java.time.Duration
@@ -75,7 +87,7 @@ class SharedEnvironment : EnvironmentPostProcessor, Ordered {
         OLD_NAMES.forEach { (old, replacement) ->
             if (variable(old) != null) problems += "$old is no longer read, use $replacement"
         }
-        val binder = Binder.get(environment)
+        val binder = binderWithoutDefaults(environment)
         val values = LinkedHashMap<String, Any>()
         for (row in names(classLoader)) {
             val canonical = variable(row.variable)
@@ -96,14 +108,26 @@ class SharedEnvironment : EnvironmentPostProcessor, Ordered {
                 continue
             }
             conflict(binder, row, name, parsed)?.let { problems += it }
+            val origin = VariableOrigin(name)
             when (parsed) {
-                is Map<*, *> -> parsed.forEach { (key, value) -> values["${row.property}[$key]"] = value.toString() }
-                is Duration -> values[row.property] = "${parsed.toMillis()}ms"
-                else -> values[row.property] = parsed.toString()
+                is Map<*, *> -> parsed.forEach { (key, value) -> values["${row.property}[$key]"] = OriginTrackedValue.of(value.toString(), origin)!! }
+                is Duration -> values[row.property] = OriginTrackedValue.of("${parsed.toMillis()}ms", origin)!!
+                else -> values[row.property] = OriginTrackedValue.of(parsed.toString(), origin)!!
             }
         }
         check(problems.isEmpty()) { problems.joinToString("; ") }
-        if (values.isNotEmpty()) environment.propertySources.addFirst(MapPropertySource(NAME, values))
+        if (values.isNotEmpty()) environment.propertySources.addFirst(OriginTrackedMapPropertySource(NAME, values, true))
+    }
+
+    /**
+     * The properties as they stand without this source and without the application's defaults (`SpringApplication.setDefaultProperties`):
+     * a default yields to a shared variable, as it yields to any other setting.
+     */
+    private fun binderWithoutDefaults(environment: ConfigurableEnvironment): Binder {
+        val sources = environment.propertySources.filter {
+            it.name != NAME && it.name != DEFAULT_PROPERTIES && !ConfigurationPropertySources.isAttachedConfigurationPropertySource(it)
+        }
+        return Binder(ConfigurationPropertySources.from(sources), PropertySourcesPlaceholdersResolver(environment))
     }
 
     /** [raw], set as [name], as the value the property gets: a [Duration], a [Map], a [Boolean], or a string. */
@@ -204,9 +228,59 @@ class SharedEnvironment : EnvironmentPostProcessor, Ordered {
         }
     }
 
+    /** Where a property of [NAME] comes from: `environment variable SNODRA_SERVER_LOAD_FACTOR`. */
+    private class VariableOrigin(val variable: String) : Origin {
+        override fun toString() = "environment variable $variable"
+        override fun equals(other: Any?) = other is VariableOrigin && other.variable == variable
+        override fun hashCode() = variable.hashCode()
+    }
+
     companion object {
         /** The property source of the converted values. */
         const val NAME = "snodraSharedEnvironment"
+
+        private const val DEFAULT_PROPERTIES = "defaultProperties"
+
+        /** The shared variable that set [property] in [environment] (its own value or a key of its map), or null. */
+        fun variableOf(environment: Environment?, property: String): String? {
+            val source = (environment as? ConfigurableEnvironment)?.propertySources?.get(NAME) as? OriginLookup<*> ?: return null
+            @Suppress("UNCHECKED_CAST")
+            val lookup = source as OriginLookup<String>
+            val names = (source as OriginTrackedMapPropertySource).propertyNames
+            val key = names.firstOrNull { it == property } ?: names.firstOrNull { it.startsWith("$property[") } ?: return null
+            return (lookup.getOrigin(key) as? VariableOrigin)?.variable
+        }
+
+        /**
+         * [message] with every property it names that a shared variable set followed by that variable:
+         * `snodra.messaging.hub.load-factor (environment variable SNODRA_SERVER_LOAD_FACTOR) must not be negative`.
+         */
+        fun explain(environment: Environment?, message: String): String {
+            val source = (environment as? ConfigurableEnvironment)?.propertySources?.get(NAME) as? OriginTrackedMapPropertySource ?: return message
+            val properties = source.propertyNames.map { it.substringBefore('[') }.distinct().sortedByDescending { it.length }
+            var result = message
+            for (property in properties) {
+                val variable = variableOf(environment, property) ?: continue
+                val pattern = Regex(Regex.escape(property) + "(?![A-Za-z0-9.\\[-])(?! \\()")
+                result = pattern.replace(result) { "${it.value} (environment variable $variable)" }
+            }
+            return result
+        }
+
+        /** Runs [block], rethrowing a failure whose message names a property a shared variable set with that variable named. */
+        fun <T> explaining(environment: Environment?, block: () -> T): T = try {
+            block()
+        } catch (e: IllegalArgumentException) {
+            throw rethrown(environment, e)
+        } catch (e: IllegalStateException) {
+            throw rethrown(environment, e)
+        }
+
+        private fun rethrown(environment: Environment?, e: RuntimeException): RuntimeException {
+            val message = e.message ?: return e
+            val explained = explain(environment, message)
+            return if (explained == message) e else SharedVariableException(explained, e)
+        }
 
         /** Right after the application's configuration files are loaded. */
         const val ORDER = ConfigDataEnvironmentPostProcessor.ORDER + 1
@@ -240,6 +314,40 @@ class SharedEnvironment : EnvironmentPostProcessor, Ordered {
         /** Every row of the alias table on [classLoader]'s classpath: the core's and those of the add-ons present. */
         fun names(classLoader: ClassLoader?): List<SharedVariable> =
             SpringFactoriesLoader.forDefaultResourceLocation(classLoader).load(SharedVariables::class.java).flatMap { it.variables() }
+    }
+}
+
+/**
+ * A startup failure that names the shared variable behind the setting it is about. The original failure is kept as a suppressed
+ * exception, not as the cause: Boot's failure report prints the innermost cause, which must be this message.
+ */
+class SharedVariableException(message: String, original: Throwable) : IllegalStateException(message) {
+    init {
+        addSuppressed(original)
+    }
+}
+
+/**
+ * Names the shared variable in a binding failure of a property it set: the conversion of a malformed value, or a constraint a
+ * properties class checks when it is built (`snodra.messaging.hub.load-factor must not be negative` from `SNODRA_SERVER_LOAD_FACTOR=-1`).
+ */
+class SharedVariableBindHandlerAdvisor(private val environment: Environment) : ConfigurationPropertiesBindHandlerAdvisor {
+    override fun apply(bindHandler: BindHandler): BindHandler = object : AbstractBindHandler(bindHandler) {
+        override fun onFailure(name: ConfigurationPropertyName, target: Bindable<*>, context: BindContext, error: Exception): Any? {
+            if (error is BindException || generateSequence<Throwable>(error) { it.cause }.any { it is SharedVariableException }) {
+                return super.onFailure(name, target, context, error)
+            }
+            val property = name.toString()
+            // A constructor's own message is in a cause ("Failed to instantiate ...: Constructor threw exception" around it).
+            for (message in generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }) {
+                val explained = SharedEnvironment.explain(environment, message)
+                if (explained != message) throw SharedVariableException(explained, error)
+            }
+            val message = error.message.orEmpty()
+            val variable = SharedEnvironment.variableOf(environment, property)
+                ?: return super.onFailure(name, target, context, error)
+            throw SharedVariableException("$property (environment variable $variable): $message", error)
+        }
     }
 }
 

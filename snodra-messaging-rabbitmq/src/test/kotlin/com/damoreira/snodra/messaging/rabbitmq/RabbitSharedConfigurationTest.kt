@@ -135,6 +135,18 @@ class RabbitSharedConfigurationTest {
     }
 
     @Test
+    fun `a timing variable that is not positive fails the startup naming the variable`() {
+        ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(SnodraMessagingAutoConfiguration::class.java, RabbitEventStoreAutoConfiguration::class.java))
+            .withPropertyValues("snodra.messaging.service-name=orders", "snodra.messaging.type-prefix=orders", "snodra.messaging.hub.enabled=false")
+            .withEnv("SNODRA_RABBITMQ_REQUEST_TIMEOUT_MS" to "0")
+            .run { context ->
+                val chain = generateSequence(context.startupFailure as Throwable?) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+                assertTrue("SNODRA_RABBITMQ_REQUEST_TIMEOUT_MS" in chain && "request-timeout" in chain, chain)
+            }
+    }
+
+    @Test
     fun `the auto-configuration still starts with the core`() {
         ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(SnodraMessagingAutoConfiguration::class.java, RabbitEventStoreAutoConfiguration::class.java))

@@ -4,6 +4,7 @@ import com.damoreira.snodra.messaging.config.ConditionalOnNoApplicationEventStor
 import com.damoreira.snodra.messaging.config.EventsAutoConfiguration
 import com.damoreira.snodra.messaging.config.ExternalAutoConfiguration
 import com.damoreira.snodra.messaging.config.SnodraMessagingAutoConfiguration
+import com.damoreira.snodra.messaging.config.SharedEnvironment
 import org.springframework.boot.actuate.endpoint.SanitizingFunction
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
@@ -11,6 +12,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
 
 /**
  * The RabbitMQ Streams [com.damoreira.snodra.messaging.eventstore.EventStore] from `snodra.messaging.rabbitmq.*`
@@ -26,7 +28,8 @@ class RabbitEventStoreAutoConfiguration {
     @Bean
     @ConditionalOnNoApplicationEventStore
     @ConditionalOnProperty(name = ["snodra.messaging.event-store"], havingValue = RabbitEventStore.NAME, matchIfMissing = true)
-    fun rabbitEventStore(properties: RabbitProperties): RabbitEventStore = RabbitEventStore.open(properties.toSettings())
+    fun rabbitEventStore(properties: RabbitProperties, environment: Environment): RabbitEventStore =
+        RabbitEventStore.open(SharedEnvironment.explaining(environment) { properties.toSettings() })
 
     /** Masks the stream user's and the management API's passwords in the actuator's `configprops` and `env` output, whatever `show-values` is. */
     @Configuration(proxyBeanMethods = false)

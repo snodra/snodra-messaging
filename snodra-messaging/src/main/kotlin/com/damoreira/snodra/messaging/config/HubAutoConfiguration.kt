@@ -133,7 +133,7 @@ class HubAutoConfiguration {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("snodra-server"))
         val token = hubToken(hub)
         // One provider for every hub connection: N hubs, one access token (a failure here is a startup error, before any thread runs).
-        val provider = hubOAuth2(properties, token)?.let { HubTokenProvider(TokenEndpoint(it), scope) }
+        val provider = hubOAuth2(properties, token, environment)?.let { HubTokenProvider(TokenEndpoint(it), scope) }
         val settings = HubSettings(
             hub.requestTimeout, hub.reconnectBackoff.min, hub.reconnectBackoff.max, hub.streamCreditTimeout, token, provider,
             clientCertificate,
@@ -247,7 +247,7 @@ class HubAutoConfiguration {
      * token URI is set. Checked here so a mistake fails the startup naming the setting: a static token as well, an OAuth2 setting
      * without a token URI, no secret, a secret file that cannot be read, a CA file that cannot be used, a URI that is not http(s).
      */
-    private fun hubOAuth2(properties: SnodraMessagingProperties, token: HubToken): HubOAuth2? {
+    private fun hubOAuth2(properties: SnodraMessagingProperties, token: HubToken, environment: Environment): HubOAuth2? {
         val o = properties.hub.oauth2
         val tokenUri = o.tokenUri
         val secret = o.clientSecret?.takeIf { it.isNotBlank() }
@@ -289,7 +289,8 @@ class HubAutoConfiguration {
         val oauth2 = try {
             HubOAuth2(tokenUri, o.clientId ?: properties.serviceName, source, o.scope, o.caFile)
         } catch (e: IllegalArgumentException) {
-            throw IllegalStateException("snodra.messaging.hub.oauth2: ${e.message}", e)
+            val setting = if ("token endpoint" in e.message.orEmpty()) OAUTH2_TOKEN_URI else "snodra.messaging.hub.oauth2"
+            throw IllegalStateException(SharedEnvironment.explain(environment, "$setting: ${e.message}"), e)
         }
         if (tokenUri.scheme == "http" && !isLocalName(tokenUri.host)) {
             log.warn(
