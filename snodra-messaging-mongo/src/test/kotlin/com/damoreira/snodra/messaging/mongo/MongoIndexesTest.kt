@@ -101,6 +101,70 @@ class MongoIndexesTest {
         assertEquals(before, before.keys.associateWith { mongo.indexOps(it).indexInfo.map { i -> i.name }.sorted() })
     }
 
+    private fun checkFails(store: MongoMessageStore = MongoMessageStore(mongo, settings = settings)): String =
+        assertFailsWith<IllegalStateException> { store.checkSchema() }.message!!
+
+    @Test
+    fun theSchemaCheckPassesOnTheIndexesEnsureCreates() {
+        MongoMessageStore(mongo, settings = settings).checkSchema()
+    }
+
+    @Test
+    fun aChangedIndexFailsTheSchemaCheck() {
+        // An index with other keys under the documented name.
+        mongo.db.getCollection("deadlines").dropIndex("status_1_dueAt_1")
+        mongo.db.getCollection("deadlines").createIndex(org.bson.Document("dueAt", 1), com.mongodb.client.model.IndexOptions().name("status_1_dueAt_1"))
+        val keys = checkFails()
+        assertTrue("deadlines" in keys && "status_1_dueAt_1" in keys && "keys" in keys, keys)
+        assertTrue("snodra.messaging.store.init-schema" in keys, keys)
+
+        // A unique index that is not unique any more.
+        setUp()
+        mongo.db.getCollection("sagas").dropIndex("startKey_live_unique")
+        mongo.db.getCollection("sagas").createIndex(
+            org.bson.Document("startKey", 1),
+            com.mongodb.client.model.IndexOptions().name("startKey_live_unique")
+                .partialFilterExpression(org.bson.Document("ended", false).append("startKey", org.bson.Document("\$exists", true))),
+        )
+        val unique = checkFails()
+        assertTrue("sagas" in unique && "startKey_live_unique" in unique && "unique" in unique, unique)
+
+        // A partial filter that differs.
+        setUp()
+        mongo.db.getCollection("saga_dispatch").dropIndex("noticePending_noticeNextAt")
+        mongo.db.getCollection("saga_dispatch").createIndex(org.bson.Document("noticeNextAt", 1), com.mongodb.client.model.IndexOptions().name("noticePending_noticeNextAt"))
+        val partial = checkFails()
+        assertTrue("saga_dispatch" in partial && "noticePending_noticeNextAt" in partial && "partial" in partial, partial)
+
+        // A missing index.
+        setUp()
+        mongo.db.getCollection("outbox").dropIndex("sentAt_1_createdAt_1_seq_1")
+        val missing = checkFails()
+        assertTrue("outbox" in missing && "sentAt_1_createdAt_1_seq_1" in missing && "missing" in missing, missing)
+
+        // A TTL that differs from the configured retention: names the setting, both values and the index.
+        setUp()
+        val ttl = checkFails(MongoMessageStore(mongo, settings = settings.copy(deadlineRetention = Duration.ofDays(8))))
+        assertTrue(
+            "snodra.messaging.deadlines.retention" in ttl && "deadlines" in ttl && "finishedAt_ttl" in ttl && "8d" in ttl && "7d" in ttl,
+            ttl,
+        )
+
+        // A fixed TTL index (expireAfterSeconds 0) that lost it.
+        setUp()
+        mongo.db.getCollection("dead_letters").dropIndex("dead_letters_expire")
+        mongo.db.getCollection("dead_letters").createIndex(org.bson.Document("expireAt", 1), com.mongodb.client.model.IndexOptions().name("dead_letters_expire"))
+        val expire = checkFails()
+        assertTrue("dead_letters" in expire && "dead_letters_expire" in expire && "TTL" in expire, expire)
+    }
+
+    @Test
+    fun anEmptyDatabaseFailsTheSchemaCheckNamingEveryMissingIndex() {
+        mongo.db.drop()
+        val message = checkFails()
+        assertTrue("outbox" in message && "sentAt_ttl" in message && "saga_failures" in message && "lastFailedAt_ttl" in message, message)
+    }
+
     @Test
     fun `two live instances with the same startKey are refused while an ended one is not counted`() {
         saga("s-1", "PaymentSaga|orderId=o-1", ended = true)

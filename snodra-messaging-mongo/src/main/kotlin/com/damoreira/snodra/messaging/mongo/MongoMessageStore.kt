@@ -93,6 +93,12 @@ class MongoMessageStore(
     /** The store's schema is its indexes ([ensureIndexes]). */
     override fun initSchema() = ensureIndexes()
 
+    /**
+     * With `snodra.messaging.store.init-schema` off: fails naming every index that is missing or differs (by name, with its keys,
+     * uniqueness, partial filter and TTL), a TTL that differs from the configured retention included.
+     */
+    override fun checkSchema() = MongoIndexes.check(mongo, settings)
+
     companion object {
         /** The message store's name (`snodra.messaging.store.type=mongo`). */
         const val NAME = "mongo"

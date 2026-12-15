@@ -60,7 +60,7 @@ class MongoMessageStoreAutoConfigurationTest {
             assertSame(context.getBean(PlatformTransactionManager::class.java), store.transactions)
             assertTrue(store.transactions is MongoStoreTransactionManager, "transient commit failures are reported as such")
             assertEquals(MongoStoreSettings(), store.settings, "the defaults of snodra.messaging.*.retention")
-            verify { mongo.indexOps("outbox") } // init-schema defaults to true
+            verify { mongo.mongoDatabaseFactory.mongoDatabase.getCollection("outbox") } // init-schema defaults to true: the indexes are created
         }
     }
 
@@ -113,11 +113,13 @@ class MongoMessageStoreAutoConfigurationTest {
     }
 
     @Test
-    fun initSchemaFalseSkipsTheIndexes() {
+    fun initSchemaFalseChecksTheIndexesInsteadOfCreatingThem() {
+        // The mocked database has no index: the check fails the startup naming them, and nothing is created.
         withMongo().withPropertyValues("snodra.messaging.store.init-schema=false").run { context ->
-            assertNull(context.startupFailure)
-            context.getBean(MessageStore::class.java)
-            verify(exactly = 0) { mongo.indexOps(any<String>()) }
+            val messages = generateSequence(context.startupFailure) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+            assertTrue("outbox index sentAt_1_createdAt_1_seq_1 is missing" in messages, messages)
+            val collection = mongo.mongoDatabaseFactory.mongoDatabase.getCollection("outbox")
+            verify(exactly = 0) { collection.createIndex(any(), any<com.mongodb.client.model.IndexOptions>()) }
         }
     }
 
