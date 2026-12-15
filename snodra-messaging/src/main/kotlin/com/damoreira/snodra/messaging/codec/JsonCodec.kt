@@ -48,7 +48,9 @@ class JsonCodec(val mapper: JsonMapper = defaultMapper()) {
         try {
             return mapper.writeValueAsBytes(value)
         } catch (e: JacksonException) {
-            throw InvalidMessageException("Cannot encode ${value::class.qualifiedName}: ${e.originalMessage}", e)
+            // A NaN or an infinity is the codec's own refusal; anything else (a getter that throws) propagates as it is.
+            val notANumber = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<NonFiniteNumber>().firstOrNull() ?: throw e
+            throw InvalidMessageException("Cannot encode ${value::class.qualifiedName}: ${notANumber.message}", e)
         }
     }
 
@@ -268,16 +270,19 @@ private class UniqueItems(delegate: ValueDeserializer<*>) : DelegatingDeserializ
     }
 }
 
+/** A NaN or an infinity met while encoding: never written. */
+private class NonFiniteNumber(value: Any) : RuntimeException("$value is not a JSON number", null, false, false)
+
 private class FiniteDouble(type: Class<Double>) : StdSerializer<Double>(type) {
     override fun serialize(value: Double, gen: JsonGenerator, provider: SerializationContext) {
-        if (!value.isFinite()) provider.reportMappingProblem("%s is not a JSON number", value)
+        if (!value.isFinite()) throw NonFiniteNumber(value)
         gen.writeNumber(value)
     }
 }
 
 private class FiniteFloat(type: Class<Float>) : StdSerializer<Float>(type) {
     override fun serialize(value: Float, gen: JsonGenerator, provider: SerializationContext) {
-        if (!value.isFinite()) provider.reportMappingProblem("%s is not a JSON number", value)
+        if (!value.isFinite()) throw NonFiniteNumber(value)
         gen.writeNumber(value)
     }
 }
