@@ -15,6 +15,7 @@ import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.TimeoutException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -115,6 +116,43 @@ class KafkaSubscriptionMockTest {
         val again = (0 until 4).map { (withTimeout(10_000) { subscription.next() } as Delivery).position }
         assertEquals(listOf("1", "2", "3", "4"), again)
         assertNull(withTimeoutOrNull(300) { subscription.next() }, "no stale duplicate behind them")
+        subscription.close()
+    }
+
+    @Test
+    fun aRedeliverAheadIsRefused() = runBlocking {
+        val mock = Mock(timeouts = 0)
+        assignWithRecords(mock, 0L..4L)
+        val subscription = KafkaSubscription.start(spec, settings, mock)
+        assertEquals(SubscriptionEvent.Assigned(listOf("0", "1")), withTimeout(10_000) { subscription.next() })
+        repeat(2) { withTimeout(10_000) { subscription.next() } } // positions 0 and 1: the next one is 2
+
+        val ahead = assertThrows(EventStoreException.Invalid::class.java) { subscription.redeliver("0", "4") }
+        assertEquals("invalid: position 4 is ahead of the next position 2 of partition 0: a redelivery only moves back", ahead.message)
+        subscription.redeliver("0", "2") // the next one itself: nothing changes
+        // Nothing was dropped or skipped: 2, 3 and 4 come in order, each once.
+        assertEquals(listOf("2", "3", "4"), (0 until 3).map { (withTimeout(10_000) { subscription.next() } as Delivery).position })
+        assertEquals(5L, mock.position(tp0), "the consumer never sought forward")
+        subscription.close()
+    }
+
+    @Test
+    fun anAckOrARedeliverAtOrPastTheHeadIsRefused() = runBlocking {
+        val mock = Mock(timeouts = 0)
+        assignWithRecords(mock, 0L..4L)
+        val subscription = KafkaSubscription.start(spec, settings, mock)
+        assertEquals(SubscriptionEvent.Assigned(listOf("0", "1")), withTimeout(10_000) { subscription.next() })
+        withTimeout(10_000) { subscription.next() }
+        until("the head known") { subscription.segments().first { it.segment == "0" }.head != null }
+        val head = subscription.segments().first { it.segment == "0" }.head!!.toLong()
+        for (position in listOf(head, head + 2).map(Long::toString)) {
+            val ack = assertThrows(EventStoreException.Invalid::class.java) { subscription.ack("0", position) }
+            assertEquals("invalid: position $position is at or past the head $head of partition 0", ack.message)
+            assertThrows(EventStoreException.Invalid::class.java) { subscription.redeliver("0", position) }
+        }
+        subscription.ack("0", "5") // past the group's committed 3, below the head
+        until("the commit") { mock.commits.isNotEmpty() }
+        assertEquals(mapOf(tp0 to 6L), mock.commits.first(), "only the valid ack was committed")
         subscription.close()
     }
 

@@ -121,13 +121,33 @@ internal class KafkaSubscription private constructor(
     override fun ack(segment: String, position: String) {
         val partition = segment.toIntOrNull() ?: throw EventStoreException.Invalid("segment \"$segment\" is not a partition")
         val offset = position.toLongOrNull() ?: throw EventStoreException.Invalid("position \"$position\" is not an offset")
+        belowHead(partition, offset)
         acked.merge(partition, offset + 1, ::maxOf)
+    }
+
+    /**
+     * [EventStoreException.Invalid] when [offset] is at or past [partition]'s head: the head as last refreshed, or the next position
+     * when a delivery went past that refresh (an unknown head refuses nothing).
+     */
+    private fun belowHead(partition: Int, offset: Long) {
+        val track = tracks[partition] ?: return
+        if (track.head < 0) return
+        val head = maxOf(track.head, track.position.get())
+        if (offset >= head) throw EventStoreException.Invalid("position $offset is at or past the head $head of partition $partition")
     }
 
     override fun redeliver(segment: String, position: String) {
         val partition = segment.toIntOrNull() ?: throw EventStoreException.Invalid("segment \"$segment\" is not a partition")
         val offset = position.toLongOrNull() ?: throw EventStoreException.Invalid("position \"$position\" is not an offset")
+        belowHead(partition, offset)
         lock.withLock {
+            // A redelivery only moves back: the next position itself changes nothing, one ahead of it would skip the records between.
+            val track = tracks[partition] ?: return // given up: its next holder starts from what was acknowledged
+            val next = track.position.get()
+            if (next < 0 || offset == next) return
+            if (offset > next) {
+                throw EventStoreException.Invalid("position $offset is ahead of the next position $next of partition $partition: a redelivery only moves back")
+            }
             seeks.add(partition to offset)
             queue.removeAll { it is Delivery && it.segment == segment }
             queuedRecords = queue.count { e -> e is Delivery }
