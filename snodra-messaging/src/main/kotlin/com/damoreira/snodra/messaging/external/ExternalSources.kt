@@ -70,7 +70,7 @@ class ExternalSources(
         require(maxAttempts >= 1) { "maxAttempts must be >= 1" }
         for (name in sources.keys) {
             // The dedupe id `<name>:...` must not look like a failed notice's (`failed:<id>`) or a marker family of the library.
-            check(name !in Processors.RESERVED_SOURCE_NAMES) {
+            check(!Processors.isReservedSourceName(name)) {
                 "external source '$name': the source name is reserved (its markers would collide with " +
                     "the library's own marker families ${Processors.RESERVED_SOURCE_NAMES.sorted()}): choose another name"
             }

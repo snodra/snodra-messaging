@@ -38,4 +38,7 @@ object Processors {
 
     /** External source names that would let a dedupe id collide with a marker family. */
     val RESERVED_SOURCE_NAMES: Set<String> = setOf("processor", "saga", "ingress", "failed")
+
+    /** Whether [name] would start a marker family: one of [RESERVED_SOURCE_NAMES], or a name whose first `:`-separated part is one (`failed:x`). */
+    fun isReservedSourceName(name: String): Boolean = name.substringBefore(':') in RESERVED_SOURCE_NAMES
 }

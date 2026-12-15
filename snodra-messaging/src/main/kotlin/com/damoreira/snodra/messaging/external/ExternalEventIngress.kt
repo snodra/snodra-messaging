@@ -50,7 +50,7 @@ class ExternalEventIngress(
     @JvmOverloads
     fun accept(source: String, dedupeKey: String, event: Event, headers: Map<String, String> = emptyMap()): Result {
         require(source.isNotBlank()) { "source must not be blank" }
-        require(source !in Processors.RESERVED_SOURCE_NAMES) {
+        require(!Processors.isReservedSourceName(source)) {
             "source '$source' is reserved (its markers would collide with the library's marker families ${Processors.RESERVED_SOURCE_NAMES.sorted()}): choose another name"
         }
         require(dedupeKey.isNotBlank()) { "dedupeKey must not be blank" }

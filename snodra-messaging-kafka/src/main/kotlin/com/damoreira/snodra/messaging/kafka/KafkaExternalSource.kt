@@ -35,7 +35,7 @@ class KafkaExternalSource(
     init {
         require(name.isNotBlank()) { "an external Kafka source needs a name" }
         require(topic.isNotBlank()) { "snodra.messaging.external.kafka.sources.$name: the topic must not be blank" }
-        check(name !in Processors.RESERVED_SOURCE_NAMES) {
+        check(!Processors.isReservedSourceName(name)) {
             "snodra.messaging.external.kafka.sources.$name: the source name '$name' is reserved (its markers would collide with " +
                 "the library's own marker families ${Processors.RESERVED_SOURCE_NAMES.sorted()}): choose another name"
         }
