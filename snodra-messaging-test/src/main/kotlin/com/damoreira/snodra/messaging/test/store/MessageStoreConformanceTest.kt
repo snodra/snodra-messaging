@@ -372,6 +372,36 @@ abstract class MessageStoreConformanceTest {
         assertEquals(6L, letters.count(PROCESSOR))
     }
 
+    /**
+     * A letter whose `expireAt` is at or before now is gone for every read (the head of its key, an earlier letter, the parked keys,
+     * the list, the summaries, the count, get, exists) and every write, whenever the database's own expiry (a TTL monitor, a purge)
+     * gets to it: it never blocks its key. A live letter of the same key behind it is the head.
+     */
+    @Test
+    fun anExpiredDeadLetterDoesNotBlockItsKey() = runBlocking {
+        val letters = store.deadLetters
+        val t = now()
+        val expired = letter(PROCESSOR, "k1", partition = 0, offset = 3, parkedAt = t.minus(Duration.ofDays(2))).copy(expireAt = t.minusSeconds(60))
+        val live = letter(PROCESSOR, "k1", partition = 0, offset = 5, parkedAt = t, reason = DeadLetterReason.SEQUENCED, blockedBy = expired.id)
+        val expiredAlone = letter(PROCESSOR, "k2", partition = 1, offset = 4, parkedAt = t.minus(Duration.ofDays(2))).copy(expireAt = t.minusSeconds(60))
+        for (l in listOf(expired, live, expiredAlone)) assertTrue(letters.park(l), "parked ${l.id}")
+
+        assertEquals(live.id, letters.head(PROCESSOR, "k1"), "the expired head no longer blocks its key")
+        assertNull(letters.head(PROCESSOR, "k2"))
+        assertNull(letters.earlier(PROCESSOR, "k1", "5"))
+        assertFalse(letters.exists(expired.id))
+        assertNull(letters.get(expired.id))
+        assertEquals(mapOf("0" to setOf("k1")), letters.keys(PROCESSOR, TOPIC, listOf("0", "1")))
+        assertEquals(1L, letters.count(PROCESSOR))
+        assertEquals(1L, letters.count(null))
+        assertEquals(listOf(live.id), letters.list(PROCESSOR, 100).map { it.id })
+        assertEquals(listOf(live.id), letters.summaries(PROCESSOR).map { it.id })
+        assertFalse(letters.recordFailure(expired.id, DeadLetterError("Boom", "gone")))
+        assertFalse(letters.delete(expired.id))
+        assertTrue(letters.park(expired.copy(expireAt = t.plus(Duration.ofDays(1)))), "the id is free again: parked anew")
+        assertEquals(expired.id, letters.head(PROCESSOR, "k1"))
+    }
+
     // ----------------------------------------------------------------------------------------------------- processor control
 
     @Test

@@ -20,12 +20,15 @@ import java.util.Date
 /**
  * The `dead_letters` collection. The documents are written field by field, so their shape is fixed: no `_class`, an absent field instead of null, `topic` (the source), `partition` (the segment) and `offset` (the
  * position) as [Positions] says (Int32 and Int64 for decimal ones, as always), dates and BinData. Every write but
- * [deleteInTransaction] commits on its own, whatever transaction the caller has.
+ * [deleteInTransaction] commits on its own, whatever transaction the caller has. A letter whose `expireAt` is at or before now
+ * is gone for every read and write here (it no longer blocks its key), whenever MongoDB's TTL monitor gets to it.
  */
 internal class MongoDeadLetterStore(private val mongo: MongoTemplate, private val clock: Clock) : DeadLetterStore {
     private val own get() = mongo.independent(COLLECTION)
 
     override suspend fun park(letter: DeadLetter): Boolean = try {
+        // An expired letter under the same id is gone already, whenever the TTL monitor gets to it: the id is free.
+        own.deleteOne(Filters.and(Filters.eq("_id", letter.id), Filters.lte("expireAt", now())))
         own.insertOne(document(letter))
         true
     } catch (e: MongoWriteException) {
@@ -37,12 +40,12 @@ internal class MongoDeadLetterStore(private val mongo: MongoTemplate, private va
     override suspend fun earlier(processor: String, key: String, position: String): String? =
         firstId(Filters.and(blocking(processor, key), Filters.lt("offset", Positions.position(position))))
 
-    override suspend fun exists(id: String): Boolean = own.find(Filters.eq("_id", id)).projection(Projections.include("_id")).first() != null
+    override suspend fun exists(id: String): Boolean = own.find(live(Filters.eq("_id", id))).projection(Projections.include("_id")).first() != null
 
     override suspend fun keys(processor: String, source: String, segments: Collection<String>): Map<String, Set<String>> {
         if (segments.isEmpty()) return emptyMap()
         val filter = Filters.and(
-            Filters.eq("processor", processor), Filters.eq("topic", source), Filters.`in`("partition", segments.map(Positions::segment)),
+            Filters.gt("expireAt", now()), Filters.eq("processor", processor), Filters.eq("topic", source), Filters.`in`("partition", segments.map(Positions::segment)),
             Filters.exists("key"), Filters.ne("reason", DeadLetterReason.INVALID.name),
         )
         val out = HashMap<String, MutableSet<String>>()
@@ -53,14 +56,14 @@ internal class MongoDeadLetterStore(private val mongo: MongoTemplate, private va
         return out
     }
 
-    override suspend fun count(processor: String?): Long = own.countDocuments(processor?.let { Filters.eq("processor", it) } ?: Document())
+    override suspend fun count(processor: String?): Long = own.countDocuments(live(processor?.let { Filters.eq("processor", it) }))
 
     override suspend fun list(processor: String?, limit: Int): List<DeadLetter> =
-        own.find(processor?.let { Filters.eq("processor", it) } ?: Document())
+        own.find(live(processor?.let { Filters.eq("processor", it) }))
             .sort(Sorts.ascending("parkedAt", "_id")).limit(limit).map { read(it) }.toList()
 
     override suspend fun summaries(processor: String): List<DeadLetterStore.Summary> =
-        own.find(Filters.eq("processor", processor)).projection(Projections.include("key", "offset", "reason", "parkedAt"))
+        own.find(live(Filters.eq("processor", processor))).projection(Projections.include("key", "offset", "reason", "parkedAt"))
             .sort(Sorts.ascending("offset", "_id"))
             .map {
                 DeadLetterStore.Summary(
@@ -69,14 +72,14 @@ internal class MongoDeadLetterStore(private val mongo: MongoTemplate, private va
                 )
             }.toList()
 
-    override suspend fun get(id: String): DeadLetter? = own.find(Filters.eq("_id", id)).first()?.let { read(it) }
+    override suspend fun get(id: String): DeadLetter? = own.find(live(Filters.eq("_id", id))).first()?.let { read(it) }
 
-    override suspend fun delete(id: String): Boolean = own.deleteOne(Filters.eq("_id", id)).deletedCount > 0
+    override suspend fun delete(id: String): Boolean = own.deleteOne(live(Filters.eq("_id", id))).deletedCount > 0
 
-    override suspend fun deleteInTransaction(id: String): Boolean = mongo.joined(COLLECTION).deleteOne(Filters.eq("_id", id)).deletedCount > 0
+    override suspend fun deleteInTransaction(id: String): Boolean = mongo.joined(COLLECTION).deleteOne(live(Filters.eq("_id", id))).deletedCount > 0
 
     override suspend fun recordFailure(id: String, error: DeadLetterError): Boolean = own.updateOne(
-        Filters.eq("_id", id),
+        live(Filters.eq("_id", id)),
         Updates.combine(
             Updates.inc("attempts", 1),
             Updates.set("error", Document("type", error.type).append("message", error.message)),
@@ -87,7 +90,12 @@ internal class MongoDeadLetterStore(private val mongo: MongoTemplate, private va
     ).matchedCount > 0
 
     private fun blocking(processor: String, key: String): Bson =
-        Filters.and(Filters.eq("processor", processor), Filters.eq("key", key), Filters.ne("reason", DeadLetterReason.INVALID.name))
+        live(Filters.and(Filters.eq("processor", processor), Filters.eq("key", key), Filters.ne("reason", DeadLetterReason.INVALID.name)))
+
+    /** [filter] (every letter when null) restricted to the live letters: one whose `expireAt` is at or before now is gone. */
+    private fun live(filter: Bson?): Bson = Filters.gt("expireAt", now()).let { if (filter == null) it else Filters.and(filter, it) }
+
+    private fun now(): Date = Date.from(clock.instant())
 
     private fun firstId(filter: Bson): String? =
         own.find(filter).sort(Sorts.ascending("offset", "_id")).projection(Projections.include("_id")).first()?.getString("_id")

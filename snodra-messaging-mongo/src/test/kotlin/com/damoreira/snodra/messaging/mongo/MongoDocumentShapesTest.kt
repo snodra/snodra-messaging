@@ -98,7 +98,8 @@ class MongoDocumentShapesTest {
         // dead_letters: no key, eventId, eventType, payload, payloadBinary, blockedBy, replay
         mongo.insert(Document("_id", "p:s:0:$tag").append("processor", "p-$tag").append("topic", "s").append("partition", 0).append("offset", 7L)
             .append("headers", Document()).append("reason", "INVALID").append("error", Document("type", "InvalidMessage").append("message", "x"))
-            .append("attempts", 1).append("parkedAt", now).append("lastAttemptAt", now).append("expireAt", now), "dead_letters")
+            .append("attempts", 1).append("parkedAt", now).append("lastAttemptAt", now)
+            .append("expireAt", java.util.Date.from(Instant.now().plusSeconds(3600))), "dead_letters")
         val letter = runBlocking { store.deadLetters.get("p:s:0:$tag") }!!
         assertNull(letter.key)
         assertNull(letter.payload)
