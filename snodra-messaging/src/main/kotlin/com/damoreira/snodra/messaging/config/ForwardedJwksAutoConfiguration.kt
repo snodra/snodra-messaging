@@ -41,10 +41,15 @@ class ForwardedJwksAutoConfiguration {
         return ForwardedJwks.decoder(source, issuer, algorithms, list("audiences"))
     }
 
-    /** `jwk-set-uri` or `issuer-uri` is set (not blank). */
+    /**
+     * `jwk-set-uri` is set, or `issuer-uri` without `public-key-location` (a local key verifies offline: Spring Boot's
+     * decoder, nothing fetched).
+     */
     class JwksOrIssuer : Condition {
-        override fun matches(context: ConditionContext, metadata: AnnotatedTypeMetadata): Boolean =
-            listOf("jwk-set-uri", "issuer-uri").any { !context.environment.getProperty("$PREFIX.$it").isNullOrBlank() }
+        override fun matches(context: ConditionContext, metadata: AnnotatedTypeMetadata): Boolean {
+            fun set(name: String) = !context.environment.getProperty("$PREFIX.$name").isNullOrBlank()
+            return set("jwk-set-uri") || (set("issuer-uri") && !set("public-key-location"))
+        }
     }
 
     companion object {
