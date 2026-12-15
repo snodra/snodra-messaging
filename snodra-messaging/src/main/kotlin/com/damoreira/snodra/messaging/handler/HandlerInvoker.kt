@@ -20,7 +20,24 @@ import kotlin.coroutines.cancellation.CancellationException
 
 sealed interface InvocationResult {
     data class Success(val payload: ByteArray) : InvocationResult
-    data class Failure(val code: ErrorCode, val message: String, val details: ByteArray = ByteArray(0)) : InvocationResult
+    /** [message] is `Error.message`: one line, each line break (CR, LF or CRLF) written as one space. */
+    class Failure(val code: ErrorCode, message: String, val details: ByteArray = ByteArray(0)) : InvocationResult {
+        val message: String = oneLine(message)
+
+        operator fun component1() = code
+        operator fun component2() = message
+        operator fun component3() = details
+        override fun equals(other: Any?) = other is Failure && other.code == code && other.message == message && other.details.contentEquals(details)
+        override fun hashCode() = 31 * code.hashCode() + message.hashCode()
+        override fun toString() = "Failure(code=$code, message=$message, details=${details.contentToString()})"
+    }
+
+    companion object {
+        private val LINE_BREAK = Regex("\r\n|\r|\n")
+
+        /** [text] on one line: each CR, LF or CRLF becomes one space. */
+        fun oneLine(text: String): String = if ('\n' in text || '\r' in text) LINE_BREAK.replace(text, " ") else text
+    }
 }
 
 /** The outcome of admitting a subscription (`mode = SUBSCRIPTION`) on this instance: the decoded query, or why not. */

@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.hub
 
+import com.damoreira.snodra.messaging.handler.InvocationResult
 import com.damoreira.snodra.messaging.DurationText
 import com.google.protobuf.ByteString
 import com.damoreira.snodra.server.v1.Cancel
@@ -1389,7 +1390,7 @@ class HubConnection(
         } catch (e: Throwable) {
             if (e is CancellationException && !currentCoroutineContext().isActive) throw e // a hub Cancel during the admission
             log.warn("Subscription {} request {} failed", request.type, request.id, e)
-            Error.newBuilder().setRequestId(request.id).setCode(ErrorCode.HANDLER_ERROR).setMessage("${e::class.simpleName}: ${e.message}").build()
+            Error.newBuilder().setRequestId(request.id).setCode(ErrorCode.HANDLER_ERROR).setMessage(InvocationResult.oneLine("${e::class.simpleName}: ${e.message}")).build()
         }
         if (error == null) {
             // Admitted. A hub Cancel that arrived meanwhile cancelled this job and removed the entry (dropped: nothing was
@@ -1414,7 +1415,7 @@ class HubConnection(
                 .setRequestId(request.id)
                 .setError(
                     Error.newBuilder().setRequestId(request.id).setCode(ErrorCode.HANDLER_ERROR)
-                        .setMessage("${e::class.simpleName}: ${e.message}"),
+                        .setMessage(InvocationResult.oneLine("${e::class.simpleName}: ${e.message}")),
                 )
                 .build()
         }
@@ -1458,7 +1459,7 @@ class HubConnection(
         } catch (e: Throwable) {
             if (e is CancellationException && !currentCoroutineContext().isActive) throw e // a hub Cancel: no end follows
             log.warn("Streaming {} request {} failed", request.type, request.id, e)
-            Error.newBuilder().setRequestId(request.id).setCode(ErrorCode.HANDLER_ERROR).setMessage("${e::class.simpleName}: ${e.message}").build()
+            Error.newBuilder().setRequestId(request.id).setCode(ErrorCode.HANDLER_ERROR).setMessage(InvocationResult.oneLine("${e::class.simpleName}: ${e.message}")).build()
         }
         val end = ReplyEnd.newBuilder().setRequestId(request.id).setParts(seq.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         if (error != null) end.setError(error)

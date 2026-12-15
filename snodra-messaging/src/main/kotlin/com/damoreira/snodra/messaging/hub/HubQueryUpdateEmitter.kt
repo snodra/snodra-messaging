@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.hub
 
+import com.damoreira.snodra.messaging.handler.InvocationResult
 import com.damoreira.snodra.server.v1.Error
 import com.damoreira.snodra.server.v1.ErrorCode
 import com.damoreira.snodra.messaging.QueryUpdateEmitter
@@ -49,7 +50,7 @@ class HubQueryUpdateEmitter(
         for (subscription in matching(queryType, filter)) {
             registry.remove(subscription)
             val error = Error.newBuilder().setRequestId(subscription.requestId).setCode(ErrorCode.HANDLER_ERROR)
-                .setMessage("${cause::class.simpleName}: ${cause.message}").build()
+                .setMessage(InvocationResult.oneLine("${cause::class.simpleName}: ${cause.message}")).build()
             subscription.end(error)
         }
     }

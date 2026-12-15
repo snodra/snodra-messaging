@@ -16,6 +16,7 @@ import com.damoreira.snodra.messaging.fixtures.Balance
 import com.damoreira.snodra.messaging.fixtures.WatchAccount
 import com.damoreira.snodra.messaging.fixtures.GetCount
 import com.damoreira.snodra.messaging.fixtures.Happened
+import com.damoreira.snodra.messaging.fixtures.NoAnnotation
 import com.damoreira.snodra.messaging.fixtures.Ping
 import com.damoreira.snodra.messaging.fixtures.Pong
 import kotlinx.coroutines.flow.Flow
@@ -326,6 +327,15 @@ class HandlerInvokerTest {
         val unary = assertIs<SubscriptionAdmission.Rejected>(invoker.admitSubscription("test.GetCount", codec.encode(GetCount("k")), ctx("test.GetCount"), null))
         assertEquals(ErrorCode.INVALID_REQUEST, unary.failure.code)
         assertTrue(unary.failure.message.contains("not a subscription query handler"), unary.failure.message)
+    }
+
+    @Test fun aHandlerErrorMessageIsOneLine() = runBlocking {
+        registry.register(object { @CommandHandler fun handle(command: Ping): Pong = throw IllegalStateException("first\r\nsecond\nthird\rfourth") })
+        val failure = assertIs<InvocationResult.Failure>(invoker.invokeCommand("test.Ping", codec.encode(Ping("x")), ctx("test.Ping"), null))
+        assertEquals("IllegalStateException: first second third fourth", failure.message)
+        registry.register(object { @CommandHandler fun handle(command: NoAnnotation): Unit = throw IllegalArgumentException("bad\nvalue") })
+        val validation = assertIs<InvocationResult.Failure>(invoker.invokeCommand("test.NoAnnotation", codec.encode(NoAnnotation(1)), ctx("test.NoAnnotation"), null))
+        assertEquals("bad value", validation.message)
     }
 
     @Test fun aWrongModeTextNamesTheHandlersRealMode() = runBlocking {
