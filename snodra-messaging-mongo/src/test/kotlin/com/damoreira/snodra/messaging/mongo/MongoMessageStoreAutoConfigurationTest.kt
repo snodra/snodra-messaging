@@ -122,6 +122,29 @@ class MongoMessageStoreAutoConfigurationTest {
     }
 
     @Test
+    fun aRetentionAboveTheTtlBoundIsRefusedAtStartup() {
+        // 2^31-1 s is MongoDB's bound for expireAfterSeconds; whole seconds, rounded down.
+        withMongo().withPropertyValues("snodra.messaging.outbox.retention=2147483647999ms").run { context -> assertNull(context.startupFailure) }
+        for (property in listOf(
+            "snodra.messaging.outbox.retention", "snodra.messaging.idempotency.retention", "snodra.messaging.external.calls.retention",
+            "snodra.messaging.sagas.ended-retention", "snodra.messaging.sagas.dispatch-retention", "snodra.messaging.deadlines.retention",
+            "snodra.messaging.sagas.failed-retention",
+        )) {
+            withMongo().withPropertyValues("$property=2147483648s").run { context ->
+                val messages = generateSequence(context.startupFailure) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+                assertTrue(
+                    "$property must be at most 2147483647s (MongoDB's expireAfterSeconds is a 32-bit integer), was 2147483648s" in messages,
+                    "$property: $messages",
+                )
+            }
+        }
+        val direct = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+            MongoStoreSettings(deadlineRetention = Duration.ofSeconds(Int.MAX_VALUE + 1L))
+        }
+        assertTrue("snodra.messaging.deadlines.retention must be at most 2147483647s" in direct.message!!, direct.message)
+    }
+
+    @Test
     fun retentionsComeFromTheProperties() {
         withMongo().withPropertyValues(
             "snodra.messaging.outbox.retention=1d",

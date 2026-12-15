@@ -31,6 +31,35 @@ class MongoSharedConfigurationTest {
     }
 
     @Test
+    fun aRetentionAboveTheTtlBoundNamesTheVariable() {
+        val env = StandardEnvironment().apply {
+            propertySources.replace(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, mapOf<String, Any>("SNODRA_OUTBOX_RETENTION" to "24856d")),
+            )
+        }
+        val failure = runCatching {
+            org.springframework.boot.builder.SpringApplicationBuilder(Probe::class.java).environment(env).web(org.springframework.boot.WebApplicationType.NONE)
+                .properties("spring.main.banner-mode=off", "snodra.messaging.service-name=orders", "snodra.messaging.type-prefix=test", "snodra.messaging.hub.enabled=false")
+                .run().close()
+        }.exceptionOrNull()
+        val messages = generateSequence(failure) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+        assertTrue("snodra.messaging.outbox.retention (environment variable SNODRA_OUTBOX_RETENTION) must be at most 2147483647s" in messages, messages)
+    }
+
+    @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
+    @org.springframework.boot.autoconfigure.ImportAutoConfiguration(
+        com.damoreira.snodra.messaging.config.SnodraMessagingAutoConfiguration::class, MongoMessageStoreAutoConfiguration::class,
+    )
+    class Probe {
+        @org.springframework.context.annotation.Bean
+        fun mongoTemplate(): org.springframework.data.mongodb.core.MongoTemplate = io.mockk.mockk(relaxed = true)
+
+        @org.springframework.context.annotation.Bean
+        fun mongoDatabaseFactory(): org.springframework.data.mongodb.MongoDatabaseFactory = io.mockk.mockk(relaxed = true)
+    }
+
+    @Test
     fun `a URI that disagrees with spring mongodb uri fails without showing either`() {
         val message = assertThrows(IllegalStateException::class.java) {
             applied("SNODRA_STORE_MONGO_URI" to "mongodb://u:one@a/x", properties = mapOf("spring.mongodb.uri" to "mongodb://u:two@b/y"))

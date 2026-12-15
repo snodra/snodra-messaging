@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.mongo
 
+import com.damoreira.snodra.messaging.DurationText
 import com.mongodb.MongoException
 import com.mongodb.client.MongoCollection
 import com.damoreira.snodra.messaging.store.DeadLetterStore
@@ -33,7 +34,29 @@ data class MongoStoreSettings(
     val deadlineRetention: Duration = Duration.ofDays(7),
     /** What failed for good: `saga_dispatch` entries given up on and parked `saga_failures`. */
     val failedRetention: Duration = Duration.ofDays(30),
-)
+) {
+    init {
+        // Each becomes a TTL index of whole seconds (rounded down), and MongoDB's expireAfterSeconds is a 32-bit integer.
+        for ((property, retention) in listOf(
+            "snodra.messaging.outbox.retention" to outboxRetention,
+            "snodra.messaging.idempotency.retention" to idempotencyRetention,
+            "snodra.messaging.external.calls.retention" to externalCallRetention,
+            "snodra.messaging.sagas.ended-retention" to sagaEndedRetention,
+            "snodra.messaging.sagas.dispatch-retention" to sagaDispatchRetention,
+            "snodra.messaging.deadlines.retention" to deadlineRetention,
+            "snodra.messaging.sagas.failed-retention" to failedRetention,
+        )) {
+            require(retention.seconds <= MAX_TTL_SECONDS) {
+                "$property must be at most ${MAX_TTL_SECONDS}s (MongoDB's expireAfterSeconds is a 32-bit integer), was ${DurationText.of(retention)}"
+            }
+        }
+    }
+
+    companion object {
+        /** The longest TTL MongoDB takes: `expireAfterSeconds` is a 32-bit integer. */
+        const val MAX_TTL_SECONDS: Long = Int.MAX_VALUE.toLong()
+    }
+}
 
 /**
  * The [MessageStore] on MongoDB: the collections `outbox`, `processed_events`, `dead_letters`,

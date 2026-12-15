@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.mongo
 
+import com.damoreira.snodra.messaging.config.SharedEnvironment
 import com.damoreira.snodra.messaging.config.SharedVariable
 import com.damoreira.snodra.messaging.config.SharedVariables
 import com.damoreira.snodra.messaging.config.EventsAutoConfiguration
@@ -13,6 +14,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
+import org.springframework.core.env.Environment
 import org.springframework.data.mongodb.MongoDatabaseFactory
 import org.springframework.data.mongodb.MongoTransactionManager
 import org.springframework.data.mongodb.core.MongoTemplate
@@ -51,10 +53,12 @@ class MongoMessageStoreAutoConfiguration {
         transactionManager: ObjectProvider<MongoTransactionManager>,
         properties: ObjectProvider<SnodraMessagingProperties>,
         clock: ObjectProvider<Clock>,
+        environment: Environment,
     ): MongoMessageStore = MongoMessageStore(
         mongo,
         transactionManager.getIfAvailable { MongoStoreTransactionManager(mongo.mongoDatabaseFactory) },
-        properties.getIfAvailable()?.let(::settingsOf) ?: MongoStoreSettings(),
+        // A retention a shared variable set is named by that variable when it is refused.
+        SharedEnvironment.explaining(environment) { properties.getIfAvailable()?.let(::settingsOf) ?: MongoStoreSettings() },
         clock.getIfAvailable { Clock.systemUTC() },
     )
 
