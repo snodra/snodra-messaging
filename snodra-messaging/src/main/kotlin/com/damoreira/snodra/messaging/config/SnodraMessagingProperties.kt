@@ -394,6 +394,7 @@ data class SnodraMessagingProperties(
             requirePositive("snodra.messaging.sagas.ended-retention", endedRetention)
             requirePositive("snodra.messaging.sagas.dispatch-retention", dispatchRetention)
             requirePositive("snodra.messaging.sagas.failed-retention", failedRetention)
+            requireLonger("snodra.messaging.sagas.dispatch-retention", dispatchRetention, "snodra.messaging.sagas.relay.lease", relay.lease)
         }
     }
 
@@ -416,6 +417,10 @@ data class SnodraMessagingProperties(
         val sendTimeout: Duration = Duration.ofMinutes(1),
     ) {
         init {
+            require(lease > RelaySettings.HEARTBEAT_FLOOR) {
+                "snodra.messaging.sagas.relay.lease must be longer than the heartbeat floor (${DurationText.of(RelaySettings.HEARTBEAT_FLOOR)}), " +
+                    "was ${DurationText.of(lease)}"
+            }
             try {
                 toSettings()
             } catch (e: IllegalArgumentException) {
@@ -464,10 +469,18 @@ data class SnodraMessagingProperties(
         init {
             requirePositive("snodra.messaging.external.calls.lease", lease)
             requirePositive("snodra.messaging.external.calls.retention", retention)
+            requireLonger("snodra.messaging.external.calls.retention", retention, "snodra.messaging.external.calls.lease", lease)
         }
     }
 }
 
 private fun requirePositive(key: String, value: Duration) {
     require(!value.isZero && !value.isNegative) { "$key must be positive, was $value" }
+}
+
+/** A retention that keeps a leased record must outlive the lease: a record purged while its lease holds is lost to its holder. */
+private fun requireLonger(retentionKey: String, retention: Duration, leaseKey: String, lease: Duration) {
+    require(retention > lease) {
+        "$retentionKey must be longer than $leaseKey: ${DurationText.of(retention)} is not longer than ${DurationText.of(lease)}"
+    }
 }

@@ -262,6 +262,44 @@ class PropertiesBindingTest {
         }
     }
 
+    @Test fun aLeaseAtOrBelowItsFloorIsRefused() {
+        for ((property, floor) in listOf(
+            "snodra.messaging.outbox.lease=45s" to "longer than a send (45s), was 45s",
+            "snodra.messaging.sagas.relay.lease=10ms" to "longer than the heartbeat floor (10ms), was 10ms",
+            "snodra.messaging.sagas.relay.lease=4ms" to "longer than the heartbeat floor (10ms), was 4ms",
+            "snodra.messaging.deadlines.lease=0s" to "must be positive",
+            "snodra.messaging.external.calls.lease=0s" to "must be positive",
+        )) {
+            val messages = startupFailure(property)
+            val name = property.substringBefore('=')
+            assertTrue("$name must be" in messages && floor in messages, "$property: $messages")
+        }
+        runner.withPropertyValues(*required, "snodra.messaging.sagas.relay.lease=11ms").run { context ->
+            assertEquals(Duration.ofMillis(11), context.getBean(SnodraMessagingProperties::class.java).sagas.relay.lease)
+        }
+        val relay = kotlin.test.assertFailsWith<IllegalArgumentException> { com.damoreira.snodra.messaging.saga.RelaySettings(lease = Duration.ofMillis(10)) }
+        assertTrue("longer than the heartbeat floor (10ms)" in relay.message.orEmpty(), relay.message)
+    }
+
+    @Test fun aRetentionNotLongerThanItsLeaseIsRefused() {
+        for ((properties, named) in listOf(
+            listOf("snodra.messaging.external.calls.retention=5m") to
+                "snodra.messaging.external.calls.retention must be longer than snodra.messaging.external.calls.lease: 5m is not longer than 5m",
+            listOf("snodra.messaging.external.calls.lease=10m", "snodra.messaging.external.calls.retention=1m") to
+                "snodra.messaging.external.calls.retention must be longer than snodra.messaging.external.calls.lease: 1m is not longer than 10m",
+            listOf("snodra.messaging.sagas.dispatch-retention=30s") to
+                "snodra.messaging.sagas.dispatch-retention must be longer than snodra.messaging.sagas.relay.lease: 30s is not longer than 30s",
+            listOf("snodra.messaging.sagas.relay.lease=2m", "snodra.messaging.sagas.dispatch-retention=1m") to
+                "snodra.messaging.sagas.dispatch-retention must be longer than snodra.messaging.sagas.relay.lease: 1m is not longer than 2m",
+        )) {
+            val messages = startupFailure(*properties.toTypedArray())
+            assertTrue(named in messages, "$properties: $messages")
+        }
+        runner.withPropertyValues(*required, "snodra.messaging.external.calls.retention=301s", "snodra.messaging.sagas.dispatch-retention=31s").run { context ->
+            assertEquals(null, context.startupFailure)
+        }
+    }
+
     @Test fun `max-concurrent-handlers below 1 fails at startup`() {
         for (value in listOf("0", "-4")) {
             val messages = startupFailure("snodra.messaging.hub.enabled=false", "snodra.messaging.hub.max-concurrent-handlers=$value")

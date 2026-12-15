@@ -52,13 +52,21 @@ data class RelaySettings(
 ) {
     init {
         require(!pollInterval.isZero && !pollInterval.isNegative) { "pollInterval must be positive, was ${DurationText.of(pollInterval)}" }
-        require(!lease.isZero && !lease.isNegative) { "lease must be positive, was ${DurationText.of(lease)}" }
+        require(lease > HEARTBEAT_FLOOR) {
+            "lease must be longer than the heartbeat floor (${DurationText.of(HEARTBEAT_FLOOR)}), was ${DurationText.of(lease)}: the heartbeat " +
+                "renews it every max(lease / 3, ${DurationText.of(HEARTBEAT_FLOOR)}), so a shorter lease would lapse before its first renewal"
+        }
         require(parallelism >= 1 && batchSize >= 1) { "parallelism and batchSize must be >= 1" }
         require(!sendTimeout.isZero && !sendTimeout.isNegative) { "sendTimeout must be positive, was ${DurationText.of(sendTimeout)}" }
     }
 
     /** The backoff between the attempts of one command (validates [maxAttempts], [multiplier] and the backoffs). */
     val retryPolicy: RetryPolicy = RetryPolicy(maxAttempts, initialBackoff, multiplier, maxBackoff)
+
+    companion object {
+        /** The shortest renewal period of a live send's heartbeat; a [lease] must be longer. */
+        val HEARTBEAT_FLOOR: Duration = Duration.ofMillis(10)
+    }
 }
 
 /**
@@ -232,7 +240,7 @@ class SagaDispatchRelay(
             return true
         }
         val versions = RequestVersions(payloadVersion, responseVersion)
-        val period = maxOf(settings.lease.toMillis() / 3, MIN_RENEW_PERIOD_MS)
+        val period = maxOf(settings.lease.toMillis() / 3, RelaySettings.HEARTBEAT_FLOOR.toMillis())
         val beat = leaseRenewer().scheduleAtFixedRate({ keepLease(entry.sagaId) }, period, period, TimeUnit.MILLISECONDS)
         // On a thread of its own, so a call that never returns can be abandoned after the send timeout.
         val send = sendExecutor().submit(Callable {
@@ -479,6 +487,5 @@ class SagaDispatchRelay(
     companion object {
         const val PHASE = SmartLifecycle.DEFAULT_PHASE - 1850
         private const val STOP_JOIN_MS = 15_000L
-        private const val MIN_RENEW_PERIOD_MS = 10L
     }
 }
