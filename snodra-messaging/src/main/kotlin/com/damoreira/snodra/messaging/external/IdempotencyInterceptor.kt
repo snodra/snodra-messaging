@@ -39,7 +39,9 @@ data class ExternalCallSettings(val lease: Duration = Duration.ofMinutes(5)) {
  * 3. After the body: `SUCCEEDED` with the reply as JSON (when that write fails the call is an unknown outcome, never a
  *    failed one: see [unrecorded]); a [RetryableExternalException] deletes the record (the next call starts afresh, the relay
  *    owns the backoff); an [ExternalCallUnknownOutcomeException] thrown by the adapter itself leaves the record `UNKNOWN`
- *    and is thrown as it is; any other failure is `FAILED` with `{"code","message"}` and is thrown as it is.
+ *    and is thrown as it is; any other exception is `FAILED` with `{"code","message"}` and is thrown as it is. A JVM `Error`
+ *    (out of memory, stack overflow) may come after the partner acted: the record becomes `UNKNOWN` and the call throws
+ *    [ExternalCallUnknownOutcomeException].
  *
  * A call owns the record while it is `IN_PROGRESS` with the `owner` token the call wrote in step 1 (a random one per call,
  * on insert and on a take-over; `attempts` would repeat once a record was deleted and inserted afresh): every write after step 1 filters on `{_id, status: IN_PROGRESS, owner}` and a settling write removes
@@ -86,9 +88,16 @@ class IdempotencyInterceptor(
             proceed()
         } catch (e: CancellationException) {
             throw e // whether the external system was reached is unknown: the record stays IN_PROGRESS and its lease decides
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
             settleFailure(call, e, label)
             throw e
+        } catch (e: Throwable) {
+            // A JVM Error (OutOfMemoryError, StackOverflowError, ...) may come after the partner acted: never a call that failed.
+            markUnknown(call, label)
+            metrics.externalCall(label, ExternalOutcome.UNKNOWN)
+            throw ExternalCallUnknownOutcomeException(
+                "The outcome of the call with key '${call.key}' is unknown: handler $label failed with ${e::class.simpleName} after the call may have started",
+            ).apply { initCause(e) }
         }
         val recorded = try {
             short { calls.succeed(call.key, call.owner, codec.encode(result ?: Unit), clock.instant()) }

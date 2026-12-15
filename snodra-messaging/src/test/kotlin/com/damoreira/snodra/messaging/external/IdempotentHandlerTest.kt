@@ -247,6 +247,21 @@ class IdempotentHandlerTest {
     }
 
     @Test
+    fun anErrorAfterTheCallStartedIsUnknown() {
+        for ((key, error) in listOf("oom" to OutOfMemoryError("heap"), "so" to StackOverflowError("deep"), "le" to LinkageError("gone"))) {
+            adapter.behaviour = { throw error }
+
+            val first = failure(print(key = key))
+            assertTrue(ExternalFailureMarkers.isUnknownOutcome(first.details), "the caller gets the unknown outcome: ${first.message}")
+            assertEquals(ExternalCallStatus.UNKNOWN, record(key)!!.status, "a JVM Error may come after the partner acted: never FAILED")
+            adapter.behaviour = { ExReceipt(it.jobId, 1) }
+            val again = failure(print(key = key))
+            assertTrue(ExternalFailureMarkers.isUnknownOutcome(again.details), "the redelivery reports the unknown outcome: ${again.message}")
+        }
+        assertTrue(metrics.calls.none { it.second == SagaMetrics.ExternalOutcome.FAILED }, metrics.calls.toString())
+    }
+
+    @Test
     fun `a failure to write SUCCEEDED after the body succeeded surfaces as an unknown outcome, never as a failed call`() {
         store.failNextSucceededWrite.set(true)
 
