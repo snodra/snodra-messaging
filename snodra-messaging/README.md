@@ -83,7 +83,8 @@ fun place(command: PlaceOrder, ctx: MessageContext): OrderAccepted = transaction
 ```
 
 A method of a Spring `@Component`, plain or `suspend`; an exception reaches the caller as `RemoteHandlerException`
-with its message. Settings are Spring keys under `snodra.messaging.*` with `SNODRA_*` environment fallbacks. A caller
+with its message. Settings are the environment variables every official library reads (`SNODRA_SERVICE_NAME`,
+`SNODRA_SERVER_ADDRESS`, ...), with the Spring properties under `snodra.messaging.*` as Kotlin's own form. A caller
 sends with `commandBus.send(PlaceOrder("o-1", "book"))`, or `sendBlocking` outside a coroutine.
 
 ## An event

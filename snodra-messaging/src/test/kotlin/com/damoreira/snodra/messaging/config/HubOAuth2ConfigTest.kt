@@ -78,6 +78,8 @@ class HubOAuth2ConfigTest {
         context.environment.propertySources.addFirst(
             SystemEnvironmentPropertySource("test-" + StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, mapOf(*pairs)),
         )
+        // As Boot does for a real application: the shared variables become the properties.
+        SharedEnvironment().postProcessEnvironment(context.environment, org.springframework.boot.SpringApplication())
     }
 
     private fun starter() = ApplicationContextRunner()
@@ -149,15 +151,20 @@ class HubOAuth2ConfigTest {
         }
     }
 
-    @Test fun `client-id, scope and the plain SNODRA_SERVER_OAUTH2_ variables work, the property wins over the variable`() {
+    @Test fun `client-id, scope and the shared SNODRA_SERVER_OAUTH2_ variables work, a variable that disagrees with its property fails the startup`() {
         starter().withPropertyValues("snodra.messaging.hub.oauth2.client-id=orders", "snodra.messaging.hub.oauth2.client-secret=$secret")
             .withEnv("SNODRA_SERVER_OAUTH2_TOKEN_URI" to oauth.tokenUri.toString(), "SNODRA_SERVER_OAUTH2_SCOPE" to "snodra openid").registers {
                 assertEquals("snodra openid", oauth.requests.first().form["scope"])
             }
         starter().withPropertyValues("snodra.messaging.hub.oauth2.token-uri=${oauth.tokenUri}", "snodra.messaging.hub.oauth2.client-secret=$secret")
-            .withEnv("SNODRA_SERVER_OAUTH2_CLIENT_ID" to "orders", "SNODRA_SERVER_OAUTH2_TOKEN_URI" to "http://localhost:1/ignored").registers {
+            .withEnv("SNODRA_SERVER_OAUTH2_CLIENT_ID" to "orders").registers {
                 assertEquals("orders", oauth.requests.last().user)
             }
+        val disagree = failure(
+            starter().withPropertyValues("snodra.messaging.hub.oauth2.token-uri=${oauth.tokenUri}", "snodra.messaging.hub.oauth2.client-secret=$secret")
+                .withEnv("SNODRA_SERVER_OAUTH2_TOKEN_URI" to "http://localhost:1/other"),
+        )
+        assertTrue("SNODRA_SERVER_OAUTH2_TOKEN_URI" in disagree && "snodra.messaging.hub.oauth2.token-uri" in disagree, disagree)
         starter().withPropertyValues("snodra.messaging.hub.oauth2.token-uri=${oauth.tokenUri}")
             .withEnv("SNODRA_SERVER_OAUTH2_CLIENT_SECRET" to secret).registers {
                 assertEquals(secret, oauth.requests.last().password)
@@ -220,7 +227,7 @@ class HubOAuth2ConfigTest {
         }
         val envStrays = listOf(
             "SNODRA_SERVER_OAUTH2_CLIENT_ID" to "orders", "SNODRA_SERVER_OAUTH2_CLIENT_SECRET" to secret,
-            "SNODRA_SERVER_OAUTH2_CLIENT_SECRET_FILE" to file.toString(), "SNODRA_SERVER_OAUTH2_SCOPE" to "snodra", "SNODRA_SERVER_OAUTH2_CA" to file.toString(),
+            "SNODRA_SERVER_OAUTH2_CLIENT_SECRET_FILE" to file.toString(), "SNODRA_SERVER_OAUTH2_SCOPE" to "snodra", "SNODRA_SERVER_OAUTH2_CA_FILE" to file.toString(),
         )
         for ((variable, value) in envStrays) {
             val message = failure(starter().withEnv(variable to value))
@@ -267,18 +274,18 @@ class HubOAuth2ConfigTest {
 
     @Test fun `the actuator configprops and env output never show the client secret, nor the plain variable's, even with show-values always`() {
         val variableSecret = "env-secret-" + UUID.randomUUID()
-        starter().withPropertyValues(*oauth2Properties()).withEnv("SNODRA_SERVER_OAUTH2_CLIENT_SECRET" to variableSecret).run { context ->
+        starter().withPropertyValues("snodra.messaging.hub.oauth2.token-uri=${oauth.tokenUri}")
+            .withEnv("SNODRA_SERVER_OAUTH2_CLIENT_SECRET" to variableSecret).run { context ->
             assertEquals(null, context.startupFailure)
             val functions = context.getBeansOfType(SanitizingFunction::class.java).values.toList()
             val configprops = ConfigurationPropertiesReportEndpoint(functions, Show.ALWAYS).also { it.setApplicationContext(context) }
             val configJson = mapper.writeValueAsString(configprops.configurationProperties())
             assertTrue("oauth2" in configJson && "token-uri" in configJson || "tokenUri" in configJson, "the report lists the oauth2 properties")
-            assertFalse(secret in configJson, "configprops")
+            assertFalse(variableSecret in configJson, "configprops")
             val env = EnvironmentEndpoint(context.environment as Environment, functions, Show.ALWAYS)
             val envJson = mapper.writeValueAsString(env.environment(null))
             assertTrue("snodra.messaging.hub.oauth2.client-secret" in envJson, "the env report lists the key")
-            assertFalse(secret in envJson, "env")
-            assertFalse(variableSecret in envJson, "env, SNODRA_SERVER_OAUTH2_CLIENT_SECRET")
+            assertFalse(variableSecret in envJson, "env, SNODRA_SERVER_OAUTH2_CLIENT_SECRET and the property it sets")
         }
     }
 

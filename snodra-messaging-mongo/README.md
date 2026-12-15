@@ -45,10 +45,9 @@ a **replica set** (a single-node one is enough): the store needs MongoDB transac
 With a `MongoTemplate` in the application (Boot's `spring.mongodb.uri`) the store is created, its indexes are made at
 startup and the service's `@Transactional` methods run in MongoDB transactions:
 
-```yaml
-spring:
-  mongodb:
-    uri: mongodb://mongo:27017/orders?replicaSet=rs0   # the Spring Boot 4 key
+```bash
+SNODRA_STORE_MONGO_URI=mongodb://mongo:27017/orders?replicaSet=rs0   # sets spring.mongodb.uri, the Spring Boot 4 key
+SNODRA_STORE_MONGO_DATABASE=orders                                   # optional: sets spring.mongodb.database
 ```
 
 The add-on provides a `MongoTransactionManager` (unless the application declares one): it is the store's, and it also
@@ -58,18 +57,21 @@ commit reports a write conflict as a transient failure, which the saga runtime r
 
 ### Settings
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `snodra.messaging.store.type` | the only one | `mongo` chooses this store when another store add-on is on the classpath too; naming another (`jdbc`, `memory`) makes this one step back. Two store add-ons without the setting fail the startup, naming both. A `MessageStore` bean the application defines itself wins over every add-on |
-| `snodra.messaging.store.init-schema` | `true` | Create the indexes at startup (idempotent); `false` when the service creates them itself |
-| `snodra.messaging.outbox.retention` | `7d` | Sent outbox entries are deleted after this |
-| `snodra.messaging.idempotency.retention` | `30d` | Processed-event markers |
-| `snodra.messaging.external.calls.retention` | `30d` | External-call records, after their last update |
-| `snodra.messaging.sagas.ended-retention` | `30d` | Ended sagas |
-| `snodra.messaging.sagas.dispatch-retention` | `7d` | Dispatched saga entries |
-| `snodra.messaging.deadlines.retention` | `7d` | Fired or cancelled deadlines |
-| `snodra.messaging.sagas.failed-retention` | `30d` | What failed for good: saga dispatch entries given up on and parked saga events |
-| `snodra.messaging.events.dead-letter.retention` | `30d` | Dead letters (each carries its `expireAt`) |
+Each variable is one every official library reads ([configuration](https://snodra.damoreira.com/docs/library-authors/configuration/#sql-and-mongodb-add-ons));
+the property is Kotlin's own form of it.
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| — | `snodra.messaging.store.type` | the only one | `mongo` chooses this store when another store add-on is on the classpath too; naming another (`jdbc`, `memory`) makes this one step back. Two store add-ons without the setting fail the startup, naming both. A `MessageStore` bean the application defines itself wins over every add-on |
+| `SNODRA_STORE_INIT_SCHEMA` | `snodra.messaging.store.init-schema` | `true` | Create the indexes at startup (idempotent); `false` when the service creates them itself |
+| `SNODRA_OUTBOX_RETENTION_MS` | `snodra.messaging.outbox.retention` | `7d` | Sent outbox entries are deleted after this |
+| `SNODRA_IDEMPOTENCY_RETENTION_MS` | `snodra.messaging.idempotency.retention` | `30d` | Processed-event markers |
+| `SNODRA_EXTERNAL_CALLS_RETENTION_MS` | `snodra.messaging.external.calls.retention` | `30d` | External-call records, after their last update |
+| `SNODRA_SAGAS_ENDED_RETENTION_MS` | `snodra.messaging.sagas.ended-retention` | `30d` | Ended sagas |
+| `SNODRA_SAGAS_DISPATCH_RETENTION_MS` | `snodra.messaging.sagas.dispatch-retention` | `7d` | Dispatched saga entries |
+| `SNODRA_DEADLINES_RETENTION_MS` | `snodra.messaging.deadlines.retention` | `7d` | Fired or cancelled deadlines |
+| `SNODRA_SAGAS_FAILED_RETENTION_MS` | `snodra.messaging.sagas.failed-retention` | `30d` | What failed for good: saga dispatch entries given up on and parked saga events |
+| `SNODRA_EVENTS_DEAD_LETTER_RETENTION_MS` | `snodra.messaging.events.dead-letter.retention` | `30d` | Dead letters (each carries its `expireAt`) |
 
 The retentions are TTL indexes, so MongoDB's TTL monitor (about every 60 seconds) does the deleting. Give every
 instance sharing a database the same retentions.

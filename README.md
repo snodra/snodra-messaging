@@ -137,8 +137,11 @@ The starter finds it, registers the type on the server and runs it. The handler 
 (here with a `JdbcClient`, the `EventBus` and a `TransactionTemplate`); it may also be `suspend`, and a `@Transactional`
 one is a plain function. An exception is the caller's `RemoteHandlerException` (`HANDLER_ERROR`) with its message: the
 `require` above fails after both writes, and neither commits. `@RequiresAuthentication(expression = …)` on a handler
-checks the forwarded caller first (Spring Security SpEL, with `#message` and `#ctx`). Settings are Spring keys under
-`snodra.messaging.*` with `SNODRA_*` environment fallbacks.
+checks the forwarded caller first (Spring Security SpEL, with `#message` and `#ctx`). A service is configured with the
+environment variables every official library reads (`SNODRA_SERVICE_NAME`, `SNODRA_SERVER_ADDRESS`, `SNODRA_OUTBOX_LEASE_MS`
+or `SNODRA_OUTBOX_LEASE=2m`, and the rest of the
+[shared list](https://snodra.damoreira.com/docs/library-authors/configuration/)); the Spring properties under
+`snodra.messaging.*` are Kotlin's own form of the same settings, for `application.yaml`.
 
 Sending is `commandBus.send(PlaceOrder("o-1", "book"))` (or `sendBlocking` outside a coroutine) and
 `queryBus.send(query)`, with `SendOptions` for the priority, the timeout, the routing key and the retry policy of one

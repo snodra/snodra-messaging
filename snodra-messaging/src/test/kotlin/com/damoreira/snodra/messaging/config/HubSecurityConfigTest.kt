@@ -56,6 +56,8 @@ class HubSecurityConfigTest {
         context.environment.propertySources.addFirst(
             SystemEnvironmentPropertySource("test-" + StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, mapOf(*pairs)),
         )
+        // As Boot does for a real application: the shared variables become the properties.
+        SharedEnvironment().postProcessEnvironment(context.environment, org.springframework.boot.SpringApplication())
     }
 
     private fun starter() = ApplicationContextRunner()
@@ -123,7 +125,7 @@ class HubSecurityConfigTest {
 
     @Test fun `the actuator configprops and env output never show the token, even with show-values always`() {
         val environmentVariableToken = "env-" + UUID.randomUUID()
-        starter().withPropertyValues("snodra.messaging.hub.token=$token").withEnv("SNODRA_SERVER_TOKEN" to environmentVariableToken).run { context ->
+        starter().withPropertyValues("snodra.messaging.hub.token=$token").run { context ->
             assertEquals(null, context.startupFailure)
             val functions = context.getBeansOfType(SanitizingFunction::class.java).values.toList()
             assertEquals(1, functions.size, "the starter contributes one SanitizingFunction")
@@ -137,9 +139,15 @@ class HubSecurityConfigTest {
             val envJson = mapper.writeValueAsString(env.environment(null))
             assertTrue("snodra.messaging.hub.token" in envJson, "the env report does list the key")
             assertFalse(token in envJson, "env")
-            assertFalse(environmentVariableToken in envJson, "env, SNODRA_SERVER_TOKEN")
             val entry = mapper.writeValueAsString(env.environmentEntry("snodra.messaging.hub.token"))
             assertFalse(token in entry, "env entry")
+        }
+        starter().withEnv("SNODRA_SERVER_TOKEN" to environmentVariableToken).run { context ->
+            assertEquals(null, context.startupFailure)
+            val functions = context.getBeansOfType(SanitizingFunction::class.java).values.toList()
+            val envJson = mapper.writeValueAsString(EnvironmentEndpoint(context.environment as Environment, functions, Show.ALWAYS).environment(null))
+            assertTrue("SNODRA_SERVER_TOKEN" in envJson, "the env report lists the variable")
+            assertFalse(environmentVariableToken in envJson, "env, SNODRA_SERVER_TOKEN and the property it sets")
         }
     }
 
@@ -168,7 +176,7 @@ class HubSecurityConfigTest {
         }
     }
 
-    @Test fun `SNODRA_MESSAGING_HUB_TOKEN and the plain SNODRA_SERVER_TOKEN both work, the property wins over SNODRA_SERVER_TOKEN`() {
+    @Test fun `SNODRA_MESSAGING_HUB_TOKEN and the shared SNODRA_SERVER_TOKEN both work, the token set twice to different values fails the startup`() {
         hub.auth = HubAuth.enforce(acl)
         starter().withEnv("SNODRA_MESSAGING_HUB_TOKEN" to token).registers { connections ->
             assertEquals(listOf<String?>(token), hub.tokensSeenFrom(connections.instanceId).distinct())
@@ -176,8 +184,13 @@ class HubSecurityConfigTest {
         starter().withEnv("SNODRA_SERVER_TOKEN" to token).registers { connections ->
             assertEquals(listOf<String?>(token), hub.tokensSeenFrom(connections.instanceId).distinct())
         }
-        starter().withPropertyValues("snodra.messaging.hub.token=$token").withEnv("SNODRA_SERVER_TOKEN" to "ignored-" + UUID.randomUUID()).registers { connections ->
+        starter().withPropertyValues("snodra.messaging.hub.token=$token").withEnv("SNODRA_SERVER_TOKEN" to token).registers { connections ->
             assertEquals(listOf<String?>(token), hub.tokensSeenFrom(connections.instanceId).distinct())
+        }
+        starter().withPropertyValues("snodra.messaging.hub.token=$token").withEnv("SNODRA_SERVER_TOKEN" to "other-" + UUID.randomUUID()).run { context ->
+            val chain = generateSequence(context.startupFailure as Throwable?) { it.cause }.joinToString(" | ") { it.message.orEmpty() }
+            assertTrue("SNODRA_SERVER_TOKEN" in chain && "snodra.messaging.hub.token" in chain, chain)
+            assertFalse(token in chain, "the token never goes into the message")
         }
     }
 

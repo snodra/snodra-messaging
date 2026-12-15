@@ -44,27 +44,40 @@ whose classes are on the service's compile classpath for its client properties).
 On the classpath, the add-on is the service's event store: the outbox relay publishes to it and every processor reads
 from it. Nothing connects before the first publish or subscription.
 
-```yaml
-snodra:
-  messaging:
-    kafka:
-      bootstrap-servers: kafka-0:9092,kafka-1:9092
-      client-properties:
-        security.protocol: SASL_SSL      # any Kafka client property: producer, consumers and admin client
+```bash
+SNODRA_KAFKA_BOOTSTRAP_SERVERS=kafka-0:9092,kafka-1:9092
+SNODRA_KAFKA_SECURITY_PROTOCOL=SASL_SSL
+SNODRA_KAFKA_SASL_MECHANISM=SCRAM-SHA-512
+SNODRA_KAFKA_SASL_USERNAME=orders-service
+SNODRA_KAFKA_SASL_PASSWORD_FILE=/run/secrets/kafka-password
 ```
+
+These are the variables every official library reads
+([configuration](https://snodra.damoreira.com/docs/library-authors/configuration/#kafka-add-on)); the Spring properties
+under `snodra.messaging.kafka.*` are Kotlin's own form of the same settings, for `application.yaml`.
 
 With the RabbitMQ Streams add-on on the classpath too, `snodra.messaging.event-store=kafka` (or `rabbitmq-streams`)
 chooses; without it the startup fails naming both. An `EventStore` bean the application defines wins over the add-on.
 
-### Settings (`snodra.messaging.kafka.*`)
+### Settings
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `bootstrap-servers` | `broker:19092` | The Kafka bootstrap servers |
-| `client-properties` | none | Extra producer, consumer and admin properties (`client-properties[security.protocol]=SASL_SSL`). They never replace what the store depends on (the group, the deserializers, manual commits, acks and idempotence); their values are never logged and are masked in the actuator's `configprops` and `env` |
-| `admin-timeout` | `10s` | The most one admin call, commit or offset read waits |
-| `status-refresh` | `1s` | How often a subscription refreshes the end offsets it counts lag against |
-| `max-poll-records` | `100` | The most records one poll of a subscription takes |
+| Variable | Property (`snodra.messaging.kafka.`) | Default | Meaning |
+|---|---|---|---|
+| `SNODRA_KAFKA_BOOTSTRAP_SERVERS` | `bootstrap-servers` | `broker:19092` | The Kafka bootstrap servers |
+| `SNODRA_KAFKA_SECURITY_PROTOCOL` | `security-protocol` | the client's | `PLAINTEXT`, `SSL`, `SASL_PLAINTEXT` or `SASL_SSL`: the client's `security.protocol` |
+| `SNODRA_KAFKA_SASL_MECHANISM` | `sasl.mechanism` | the client's | `PLAIN`, `SCRAM-SHA-256` or `SCRAM-SHA-512`: the client's `sasl.mechanism`; needed with a user |
+| `SNODRA_KAFKA_SASL_USERNAME` / `_PASSWORD` / `_PASSWORD_FILE` | `sasl.username` / `password` / `password-file` | none | The SASL user and its password (the file wins, read at startup); together they are the client's `sasl.jaas.config`. The password is never logged and is masked in the actuator's `configprops` and `env` |
+| `SNODRA_KAFKA_TLS_CA_FILE` | `tls.ca-file` | the client's | PEM CA certificates of the brokers (`ssl.truststore.*`, type `PEM`) |
+| `SNODRA_KAFKA_TLS_CLIENT_CERT_FILE` / `_KEY_FILE` | `tls.client-cert-file` / `client-key-file` | none | PEM client certificate and its unencrypted PKCS#8 key, both or neither (`ssl.keystore.*`, type `PEM`) |
+| `SNODRA_KAFKA_ADMIN_TIMEOUT_MS` (or `SNODRA_KAFKA_ADMIN_TIMEOUT=10s`) | `admin-timeout` | `10s` | The most one admin call, commit or offset read waits |
+| `SNODRA_KAFKA_STATUS_REFRESH_MS` (or `SNODRA_KAFKA_STATUS_REFRESH=1s`) | `status-refresh` | `1s` | How often a subscription refreshes the end offsets it counts lag against |
+| `SNODRA_KAFKA_MAX_POLL_RECORDS` | `max-poll-records` | `100` | The most records one poll of a subscription takes |
+| — | `client-properties` | none | Any other Kafka client property for the producer, the consumers and the admin client (`client-properties[client.id]=orders`). They never replace what the store depends on (the group, the deserializers, manual commits, acks and idempotence); their values are never logged and are masked in the actuator's `configprops` and `env` |
+
+The security settings have no defaults of their own: unset, the client's default applies, or what `client-properties` sets.
+One of them together with the same client setting in `client-properties` (`SNODRA_KAFKA_SECURITY_PROTOCOL` and
+`client-properties[security.protocol]`, the SASL user and `sasl.jaas.config`, a TLS file and its `ssl.*` keys) fails the
+startup naming both, even when they agree; so does `security-protocol` with `client-properties[security.protocol]`.
 
 The source topic, the subscriptions' prefix and the dead-letter mode are the core's (`snodra.messaging.events.*`). An
 invalid client property does not fail the startup: the clients are built on first use, so a processor reads `FAILING`

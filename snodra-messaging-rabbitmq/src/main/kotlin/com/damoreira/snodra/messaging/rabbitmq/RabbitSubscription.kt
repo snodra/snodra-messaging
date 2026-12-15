@@ -45,7 +45,7 @@ import kotlin.concurrent.withLock
  *   [READY_LIMIT], never while paused.
  * - **Redelivery** cannot seek a single active consumer in place: the deliveries handed out and not acknowledged are kept, and
  *   [redeliver] hands them out again ahead of the later ones.
- * - **Status**: every [STATUS_REFRESH] (sooner until known) the end of each active partition is read on a connection of its own;
+ * - **Status**: every `statusRefresh` of the settings (sooner until known) the end of each active partition is read on a connection of its own;
  *   the lag counts the deliveries received and not acknowledged one by one and what is not received yet by offsets (offsets also
  *   number the offset-tracking entries, so that part may be overstated).
  * - **Errors**: a lost connection, or a partition stream deleted or moved, ends the subscription: [next] throws
@@ -504,7 +504,7 @@ internal class RabbitSubscription private constructor(
         }
     }
 
-    /** Every [STATUS_REFRESH] (sooner until every active partition's end is known): the end of each active partition. */
+    /** Every `statusRefresh` of the settings (sooner until every active partition's end is known): the end of each active partition. */
     private suspend fun refresh() {
         val reads = RabbitReads(connector)
         try {
@@ -524,7 +524,7 @@ internal class RabbitSubscription private constructor(
                         if (part.head == null) allKnown = false
                     }
                 }
-                delay(if (allKnown) STATUS_REFRESH.toMillis() else STATUS_FIRST.toMillis())
+                delay(if (allKnown) settings.statusRefresh.toMillis() else STATUS_FIRST.toMillis())
             }
         } finally {
             reads.close()
@@ -543,9 +543,6 @@ internal class RabbitSubscription private constructor(
 
         /** How long after subscribing to every partition a subscription that became active on none announces `Assigned([])`. */
         val FIRST_SETTLE: Duration = Duration.ofSeconds(1)
-
-        /** How often the end of each active partition is read (at most every 5 s). */
-        val STATUS_REFRESH: Duration = Duration.ofSeconds(5)
 
         /** Until every active partition's end is known: how long between two reads. */
         private val STATUS_FIRST: Duration = Duration.ofMillis(500)

@@ -56,8 +56,6 @@ import org.springframework.core.env.Environment
 import org.springframework.core.io.ResourceLoader
 import java.time.Duration
 import java.util.concurrent.Executors
-import java.net.URI
-import java.nio.file.Path
 
 /**
  * The hub transport: [HubConnections] (one [com.damoreira.snodra.messaging.hub.HubConnection] per hub named by
@@ -90,7 +88,7 @@ class HubAutoConfiguration {
                     "remove tls.enabled or set it to true",
             )
         }
-        rejectOtherCredentials(properties.hub, environment)
+        rejectOtherCredentials(properties.hub)
         return HubClientCertificate(certFile, keyFile, properties.serviceName)
     }
 
@@ -133,9 +131,9 @@ class HubAutoConfiguration {
         val clientCertificate = certificate.getIfAvailable()
         // The connect loop, stream collector and heartbeats stay on Default; handlers get virtual threads (see HubConnection).
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("snodra-server"))
-        val token = hubToken(hub, environment)
+        val token = hubToken(hub)
         // One provider for every hub connection: N hubs, one access token (a failure here is a startup error, before any thread runs).
-        val provider = hubOAuth2(properties, environment, token)?.let { HubTokenProvider(TokenEndpoint(it), scope) }
+        val provider = hubOAuth2(properties, token)?.let { HubTokenProvider(TokenEndpoint(it), scope) }
         val settings = HubSettings(
             hub.requestTimeout, hub.reconnectBackoff.min, hub.reconnectBackoff.max, hub.streamCreditTimeout, token, provider,
             clientCertificate,
@@ -217,15 +215,11 @@ class HubAutoConfiguration {
     private val log = LoggerFactory.getLogger(HubAutoConfiguration::class.java)
 
     /** A client certificate is the service's one credential: a static token or OAuth2 next to it would be refused by the hub. */
-    private fun rejectOtherCredentials(hub: SnodraMessagingProperties.Hub, environment: Environment) {
-        fun env(name: String) = environment.getProperty(name)?.takeIf { it.isNotBlank() }
+    private fun rejectOtherCredentials(hub: SnodraMessagingProperties.Hub) {
         val other = listOfNotNull(
-            "snodra.messaging.hub.token".takeIf { !hub.token.isNullOrBlank() },
-            "snodra.messaging.hub.token-file".takeIf { hub.tokenFile != null },
-            TOKEN_ENV.takeIf { env(it) != null },
-            TOKEN_FILE_ENV.takeIf { env(it) != null },
-            "snodra.messaging.hub.oauth2.token-uri".takeIf { hub.oauth2.tokenUri != null },
-            OAUTH2_TOKEN_URI_ENV.takeIf { env(it) != null },
+            named(TOKEN).takeIf { !hub.token.isNullOrBlank() },
+            named(TOKEN_FILE).takeIf { hub.tokenFile != null },
+            named(OAUTH2_TOKEN_URI).takeIf { hub.oauth2.tokenUri != null },
         )
         if (other.isNotEmpty()) {
             throw IllegalStateException(
@@ -236,13 +230,12 @@ class HubAutoConfiguration {
     }
 
     /**
-     * The hub token: `hub.token-file` (the only source when set, re-read on every reconnect), else `hub.token`; each falls
-     * back to the plain environment variable `SNODRA_SERVER_TOKEN_FILE` / `SNODRA_SERVER_TOKEN` (the name the hub's own
-     * documentation uses; relaxed binding alone only maps `SNODRA_MESSAGING_HUB_TOKEN`) when its property is unset.
+     * The hub token: `hub.token-file` (the only source when set, re-read on every reconnect), else `hub.token`. The shared variables
+     * `SNODRA_SERVER_TOKEN_FILE` and `SNODRA_SERVER_TOKEN` set these properties ([SharedEnvironment]).
      */
-    private fun hubToken(hub: SnodraMessagingProperties.Hub, environment: Environment): HubToken {
-        val file = hub.tokenFile ?: environment.getProperty(TOKEN_FILE_ENV)?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
-        val inline = hub.token ?: environment.getProperty(TOKEN_ENV)
+    private fun hubToken(hub: SnodraMessagingProperties.Hub): HubToken {
+        val file = hub.tokenFile
+        val inline = hub.token
         if (file != null && !inline.isNullOrBlank()) {
             log.info("Both a hub token and a hub token file are configured: using the token file {}", file)
         }
@@ -250,35 +243,27 @@ class HubAutoConfiguration {
     }
 
     /**
-     * The OAuth2 client-credentials settings: `hub.oauth2.*`, each falling back to the plain `SNODRA_SERVER_OAUTH2_*` variable
-     * when its property is unset; null when no token URI is set. Checked here so a mistake fails the startup naming the setting:
-     * a static token as well, an OAuth2 setting without a token URI, no secret, a secret file that cannot be read, a CA file that cannot be used, a URI that is not http(s).
+     * The OAuth2 client-credentials settings, `hub.oauth2.*` (the shared variables `SNODRA_SERVER_OAUTH2_*` set them); null when no
+     * token URI is set. Checked here so a mistake fails the startup naming the setting: a static token as well, an OAuth2 setting
+     * without a token URI, no secret, a secret file that cannot be read, a CA file that cannot be used, a URI that is not http(s).
      */
-    private fun hubOAuth2(properties: SnodraMessagingProperties, environment: Environment, token: HubToken): HubOAuth2? {
+    private fun hubOAuth2(properties: SnodraMessagingProperties, token: HubToken): HubOAuth2? {
         val o = properties.hub.oauth2
-        fun env(name: String) = environment.getProperty(name)?.takeIf { it.isNotBlank() }
-        val tokenUri = o.tokenUri ?: env(OAUTH2_TOKEN_URI_ENV)?.let {
-            try { URI.create(it.trim()) } catch (e: IllegalArgumentException) { throw IllegalStateException("$OAUTH2_TOKEN_URI_ENV is not a URI: ${e.message}", e) }
-        }
-        val secret = o.clientSecret?.takeIf { it.isNotBlank() } ?: env(OAUTH2_CLIENT_SECRET_ENV)
-        val secretFile = o.clientSecretFile ?: env(OAUTH2_CLIENT_SECRET_FILE_ENV)?.let { Path.of(it.trim()) }
+        val tokenUri = o.tokenUri
+        val secret = o.clientSecret?.takeIf { it.isNotBlank() }
+        val secretFile = o.clientSecretFile
         if (tokenUri == null) {
             // A stray setting is a misconfigured service that would run unauthenticated, so it fails the startup.
             val stray = listOfNotNull(
-                "snodra.messaging.hub.oauth2.client-id".takeIf { !o.clientId.isNullOrBlank() },
-                "snodra.messaging.hub.oauth2.client-secret".takeIf { !o.clientSecret.isNullOrBlank() },
-                "snodra.messaging.hub.oauth2.client-secret-file".takeIf { o.clientSecretFile != null },
-                "snodra.messaging.hub.oauth2.scope".takeIf { !o.scope.isNullOrBlank() },
-                "snodra.messaging.hub.oauth2.ca-file".takeIf { o.caFile != null },
-                OAUTH2_CLIENT_ID_ENV.takeIf { env(it) != null },
-                OAUTH2_CLIENT_SECRET_ENV.takeIf { env(it) != null },
-                OAUTH2_CLIENT_SECRET_FILE_ENV.takeIf { env(it) != null },
-                OAUTH2_SCOPE_ENV.takeIf { env(it) != null },
-                OAUTH2_CA_ENV.takeIf { env(it) != null },
+                named(OAUTH2_CLIENT_ID).takeIf { !o.clientId.isNullOrBlank() },
+                named(OAUTH2_CLIENT_SECRET).takeIf { !o.clientSecret.isNullOrBlank() },
+                named(OAUTH2_CLIENT_SECRET_FILE).takeIf { o.clientSecretFile != null },
+                named(OAUTH2_SCOPE).takeIf { !o.scope.isNullOrBlank() },
+                named(OAUTH2_CA_FILE).takeIf { o.caFile != null },
             )
             if (stray.isNotEmpty()) {
                 throw IllegalStateException(
-                    "${stray.joinToString(", ")} set but neither snodra.messaging.hub.oauth2.token-uri nor $OAUTH2_TOKEN_URI_ENV is: " +
+                    "${stray.joinToString(", ")} set but ${named(OAUTH2_TOKEN_URI)} is not: " +
                         "set the token URI to authenticate with a JWT, or remove the OAuth2 settings",
                 )
             }
@@ -286,12 +271,14 @@ class HubAutoConfiguration {
         }
         if (token !== HubToken.NONE) {
             throw IllegalStateException(
-                "snodra.messaging.hub.oauth2.token-uri and a static hub token (snodra.messaging.hub.token / token-file, " +
-                    "SNODRA_SERVER_TOKEN / SNODRA_SERVER_TOKEN_FILE) are both set: a service authenticates with one of them, remove one",
+                "${named(OAUTH2_TOKEN_URI)} and a static hub token (${named(TOKEN)} / ${named(TOKEN_FILE)}) are both set: " +
+                    "a service authenticates with one of them, remove one",
             )
         }
         if (secret == null && secretFile == null) {
-            throw IllegalStateException("snodra.messaging.hub.oauth2.token-uri is set but neither snodra.messaging.hub.oauth2.client-secret nor client-secret-file is")
+            throw IllegalStateException(
+                "${named(OAUTH2_TOKEN_URI)} is set but neither ${named(OAUTH2_CLIENT_SECRET)} nor ${named(OAUTH2_CLIENT_SECRET_FILE)} is",
+            )
         }
         val source = HubOAuth2.secretSource(secret, secretFile)
         try {
@@ -300,8 +287,7 @@ class HubAutoConfiguration {
             throw IllegalStateException("snodra.messaging.hub.oauth2.client-secret-file: ${e.message}", e)
         }
         val oauth2 = try {
-            HubOAuth2(tokenUri, o.clientId ?: env(OAUTH2_CLIENT_ID_ENV) ?: properties.serviceName, source, o.scope ?: env(OAUTH2_SCOPE_ENV),
-                o.caFile ?: env(OAUTH2_CA_ENV)?.let { Path.of(it.trim()) })
+            HubOAuth2(tokenUri, o.clientId ?: properties.serviceName, source, o.scope, o.caFile)
         } catch (e: IllegalArgumentException) {
             throw IllegalStateException("snodra.messaging.hub.oauth2: ${e.message}", e)
         }
@@ -314,20 +300,24 @@ class HubAutoConfiguration {
         return oauth2
     }
 
+    /** A property and the shared variable that sets it: `snodra.messaging.hub.token (SNODRA_SERVER_TOKEN)`. */
+    private fun named(property: String): String = "$property (${CoreSharedVariables.variableOf(property)})"
+
     /** Loopback or a single-label name (a compose service): no dot in it, or `localhost`, `127.x`, `::1`. */
     private fun isLocalName(host: String): Boolean =
         '.' !in host && ':' !in host || host == "localhost" || host.startsWith("127.") || host == "::1" || host == "[::1]"
 
     companion object {
         const val CHANNEL_FACTORY = "snodraHubChannelFactory"
-        const val TOKEN_ENV = "SNODRA_SERVER_TOKEN"
-        const val TOKEN_FILE_ENV = "SNODRA_SERVER_TOKEN_FILE"
-        const val OAUTH2_TOKEN_URI_ENV = "SNODRA_SERVER_OAUTH2_TOKEN_URI"
-        const val OAUTH2_CLIENT_ID_ENV = "SNODRA_SERVER_OAUTH2_CLIENT_ID"
-        const val OAUTH2_CLIENT_SECRET_ENV = "SNODRA_SERVER_OAUTH2_CLIENT_SECRET"
-        const val OAUTH2_CLIENT_SECRET_FILE_ENV = "SNODRA_SERVER_OAUTH2_CLIENT_SECRET_FILE"
-        const val OAUTH2_SCOPE_ENV = "SNODRA_SERVER_OAUTH2_SCOPE"
-        const val OAUTH2_CA_ENV = "SNODRA_SERVER_OAUTH2_CA"
+        private const val HUB = "snodra.messaging.hub."
+        private const val TOKEN = "${HUB}token"
+        private const val TOKEN_FILE = "${HUB}token-file"
+        private const val OAUTH2_TOKEN_URI = "${HUB}oauth2.token-uri"
+        private const val OAUTH2_CLIENT_ID = "${HUB}oauth2.client-id"
+        private const val OAUTH2_CLIENT_SECRET = "${HUB}oauth2.client-secret"
+        private const val OAUTH2_CLIENT_SECRET_FILE = "${HUB}oauth2.client-secret-file"
+        private const val OAUTH2_SCOPE = "${HUB}oauth2.scope"
+        private const val OAUTH2_CA_FILE = "${HUB}oauth2.ca-file"
     }
 }
 

@@ -1,0 +1,2 @@
+com.damoreira.snodra.messaging.config.SharedVariables=\
+com.damoreira.snodra.messaging.kafka.KafkaSharedVariables

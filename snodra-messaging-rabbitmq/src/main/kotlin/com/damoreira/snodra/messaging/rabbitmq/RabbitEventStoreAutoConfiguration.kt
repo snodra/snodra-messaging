@@ -39,9 +39,12 @@ class RabbitEventStoreAutoConfiguration {
     }
 }
 
-/** The passwords' names in every form (property, relaxed environment variable, configprops key); their files are paths and stay visible. */
+/** The passwords' names in every form (property, relaxed or shared environment variable, configprops key); their files are paths and stay visible. */
 internal object RabbitSecretKeys {
-    private val secrets = setOf("snodramessagingrabbitmqpassword", "snodramessagingrabbitmqmanagementpassword")
+    private val secrets = setOf(
+        "snodramessagingrabbitmqpassword", "snodramessagingrabbitmqmanagementpassword",
+        "snodrarabbitmqpassword", "snodrarabbitmqmanagementpassword",
+    )
 
     fun matches(key: String?): Boolean = key?.lowercase()?.filter { it.isLetterOrDigit() } in secrets
 }

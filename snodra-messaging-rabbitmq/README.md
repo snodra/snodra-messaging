@@ -83,24 +83,32 @@ with `{"durable":true,"arguments":{"x-queue-type":"stream"}}`) or by any AMQP cl
 A missing super stream fails the publish (the outbox relay retries it) and the processors' subscriptions (subscribed again after
 a backoff), naming the command above.
 
-### Settings (`snodra.messaging.rabbitmq.*`)
+### Settings
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `hosts` | `rabbitmq` | nodes to connect to first, `host` or `host:port`, comma-separated, tried in order (then each stream's leader as the broker advertises it) |
-| `port` | 5552 (5551 with TLS) | the port of a host given without one |
-| `virtual-host` | `/` | |
-| `username` | `guest` | |
-| `password` / `password-file` | `guest` | the password, or a file holding it (trimmed at both ends; a missing, unreadable, non-UTF-8 or empty file fails the startup naming the setting and the file; the file wins, as the hub token file does); never logged, and masked in the actuator's `configprops` and `env` |
-| `tls` | `false` | TLS to every node, with host name verification |
-| `tls-ca-file` | none | PEM CA certificates the nodes are verified against; required with TLS (the store never connects unverified) |
-| `load-balancer` | `false` | the hosts are a load balancer: connect through it until it lands on the node needed (at most 32 tries) |
-| `offset-store-messages` | `10000` | a processor stores its position every so many acknowledgements... |
-| `offset-store-interval` | `5s` | ...or this often, whichever first, and always when a partition moves away and at shutdown (every stored position is an entry in the stream) |
-| `confirm-timeout` | `30s` | the longest a publish waits for the broker's confirm; a connection that confirms nothing within it is replaced (the relay retries) |
-| `management.url` | none | the management API (`http://rabbitmq:15672`, no credentials in the URL): declares `replay`; metrics collection must be on (`management.disable_stats = false`). Every request carries the user's credentials (Basic): a plain `http` URL logs a warning at startup, prefer `https` |
-| `management.username` / `password` / `password-file` | the stream user's | the file wins over the password (trimmed at both ends; an empty one fails the startup); the password is masked in the actuator's output |
-| `management.ca-file` | none | PEM CA certificates of an `https` management API |
+Each setting is an environment variable every official library reads
+([configuration](https://snodra.damoreira.com/docs/library-authors/configuration/#rabbitmq-streams-add-on)); the Spring
+property under `snodra.messaging.rabbitmq.` is Kotlin's own form of it. A duration's variable ends `_MS` (integer
+milliseconds) or, without `_MS`, takes a unit (`SNODRA_RABBITMQ_CONFIRM_TIMEOUT=30s`).
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| `SNODRA_RABBITMQ_HOSTS` | `hosts` | `rabbitmq` | nodes to connect to first, `host` or `host:port`, comma-separated, tried in order (then each stream's leader as the broker advertises it) |
+| `SNODRA_RABBITMQ_PORT` | `port` | 5552 (5551 with TLS) | the port of a host given without one |
+| `SNODRA_RABBITMQ_VIRTUAL_HOST` | `virtual-host` | `/` | |
+| `SNODRA_RABBITMQ_USERNAME` | `username` | `guest` | |
+| `SNODRA_RABBITMQ_PASSWORD` / `_PASSWORD_FILE` | `password` / `password-file` | `guest` | the password, or a file holding it (trimmed at both ends; a missing, unreadable, non-UTF-8 or empty file fails the startup naming the setting and the file; the file wins, as the hub token file does); never logged, and masked in the actuator's `configprops` and `env` |
+| `SNODRA_RABBITMQ_TLS` | `tls` | `false` | TLS to every node, with host name verification |
+| `SNODRA_RABBITMQ_TLS_CA_FILE` | `tls-ca-file` | none | PEM CA certificates the nodes are verified against; required with TLS (the store never connects unverified) |
+| `SNODRA_RABBITMQ_LOAD_BALANCER` | `load-balancer` | `false` | the hosts are a load balancer: connect through it until it lands on the node needed (at most 32 tries) |
+| `SNODRA_RABBITMQ_OFFSET_STORE_MESSAGES` | `offset-store-messages` | `10000` | a processor stores its position every so many acknowledgements... |
+| `SNODRA_RABBITMQ_OFFSET_STORE_INTERVAL_MS` | `offset-store-interval` | `5s` | ...or this often, whichever first, and always when a partition moves away and at shutdown (every stored position is an entry in the stream) |
+| `SNODRA_RABBITMQ_CONFIRM_TIMEOUT_MS` | `confirm-timeout` | `30s` | the longest a publish waits for the broker's confirm; a connection that confirms nothing within it is replaced (the relay retries) |
+| `SNODRA_RABBITMQ_REQUEST_TIMEOUT_MS` | `request-timeout` | `10s` | the longest one request on a stream connection waits; positive |
+| `SNODRA_RABBITMQ_STATUS_REFRESH_MS` | `status-refresh` | `5s` | how often a subscription reads the end of each active partition, once every end is known (every 500 ms until then); positive |
+| `SNODRA_RABBITMQ_MANAGEMENT_URL` | `management.url` | none | the management API (`http://rabbitmq:15672`, no credentials in the URL): declares `replay`; metrics collection must be on (`management.disable_stats = false`). Every request carries the user's credentials (Basic): a plain `http` URL logs a warning at startup, prefer `https` |
+| `SNODRA_RABBITMQ_MANAGEMENT_USERNAME` / `_PASSWORD` / `_PASSWORD_FILE` | `management.username` / `password` / `password-file` | the stream user's | the file wins over the password (trimmed at both ends; an empty one fails the startup); the password is masked in the actuator's output |
+| `SNODRA_RABBITMQ_MANAGEMENT_CA_FILE` | `management.ca-file` | none | PEM CA certificates of an `https` management API |
+| `SNODRA_RABBITMQ_MANAGEMENT_TIMEOUT_MS` | `management.timeout` | `5s` | the longest one management API request waits; positive |
 
 The source and its dead-letter stream are the core's: `snodra.messaging.events.source` (`snodra.events`) and `<source>.dlt`.
 

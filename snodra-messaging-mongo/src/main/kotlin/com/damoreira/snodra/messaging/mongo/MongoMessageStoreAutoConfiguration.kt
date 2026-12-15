@@ -1,5 +1,7 @@
 package com.damoreira.snodra.messaging.mongo
 
+import com.damoreira.snodra.messaging.config.SharedVariable
+import com.damoreira.snodra.messaging.config.SharedVariables
 import com.damoreira.snodra.messaging.config.EventsAutoConfiguration
 import com.damoreira.snodra.messaging.config.SnodraMessagingAutoConfiguration
 import com.damoreira.snodra.messaging.config.SnodraMessagingProperties
@@ -64,5 +66,16 @@ class MongoMessageStoreAutoConfiguration {
         sagaDispatchRetention = p.sagas.dispatchRetention,
         deadlineRetention = p.deadlines.retention,
         failedRetention = p.sagas.failedRetention,
+    )
+}
+
+/**
+ * The MongoDB store's rows of the shared configuration (the library authors' configuration page), read onto Spring Boot's own
+ * `spring.mongodb.*` properties.
+ */
+class MongoSharedVariables : SharedVariables {
+    override fun variables(): List<SharedVariable> = listOf(
+        SharedVariable("SNODRA_STORE_MONGO_URI", "spring.mongodb.uri", SharedVariable.Kind.STRING, secret = true),
+        SharedVariable("SNODRA_STORE_MONGO_DATABASE", "spring.mongodb.database", SharedVariable.Kind.STRING),
     )
 }

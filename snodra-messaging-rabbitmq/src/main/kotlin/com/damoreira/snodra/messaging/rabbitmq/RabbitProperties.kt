@@ -1,5 +1,7 @@
 package com.damoreira.snodra.messaging.rabbitmq
 
+import com.damoreira.snodra.messaging.config.SharedVariable
+import com.damoreira.snodra.messaging.config.SharedVariables
 import org.springframework.boot.context.properties.ConfigurationProperties
 import java.io.IOException
 import java.nio.file.Files
@@ -31,6 +33,10 @@ data class RabbitProperties(
     val offsetStoreInterval: Duration = Duration.ofSeconds(5),
     /** The longest a publish waits for the broker's confirm. */
     val confirmTimeout: Duration = Duration.ofSeconds(30),
+    /** The longest one request on a stream connection waits. */
+    val requestTimeout: Duration = Duration.ofSeconds(10),
+    /** How often a subscription reads the end of each active partition, once every end is known. */
+    val statusRefresh: Duration = Duration.ofSeconds(5),
     val management: Management = Management(),
 ) {
     /** `snodra.messaging.rabbitmq.management.*`: the management API, which declares `replay`. */
@@ -42,8 +48,11 @@ data class RabbitProperties(
         /** Wins over [password]. */
         val passwordFile: Path? = null,
         val caFile: Path? = null,
+        /** The longest one management API request waits. */
+        val timeout: Duration = Duration.ofSeconds(5),
     ) {
-        override fun toString(): String = "Management(url=$url, username=$username, password=<hidden>, passwordFile=$passwordFile, caFile=$caFile)"
+        override fun toString(): String =
+            "Management(url=$url, username=$username, password=<hidden>, passwordFile=$passwordFile, caFile=$caFile, timeout=$timeout)"
     }
 
     /** The event store's settings: a password from its file when one is given, else the setting. */
@@ -59,15 +68,21 @@ data class RabbitProperties(
         offsetStoreMessages = offsetStoreMessages,
         offsetStoreInterval = offsetStoreInterval,
         confirmTimeout = confirmTimeout,
+        requestTimeout = requestTimeout,
+        statusRefresh = statusRefresh,
         management = management.url?.takeIf { it.isNotBlank() }?.let {
-            RabbitManagementSettings(it, management.username, secret(management.password, management.passwordFile, "snodra.messaging.rabbitmq.management.password-file"), management.caFile)
+            RabbitManagementSettings(
+                it, management.username, secret(management.password, management.passwordFile, "snodra.messaging.rabbitmq.management.password-file"),
+                management.caFile, management.timeout,
+            )
         },
     )
 
     override fun toString(): String =
         "RabbitProperties(hosts=$hosts, port=$port, virtualHost=$virtualHost, username=$username, password=<hidden>, passwordFile=$passwordFile, " +
             "tls=$tls, tlsCaFile=$tlsCaFile, loadBalancer=$loadBalancer, offsetStoreMessages=$offsetStoreMessages, " +
-            "offsetStoreInterval=$offsetStoreInterval, confirmTimeout=$confirmTimeout, management=$management)"
+            "offsetStoreInterval=$offsetStoreInterval, confirmTimeout=$confirmTimeout, requestTimeout=$requestTimeout, statusRefresh=$statusRefresh, " +
+            "management=$management)"
 
     private companion object {
         /**
@@ -84,5 +99,38 @@ data class RabbitProperties(
             check(content.isNotEmpty()) { "$setting $file is empty: it must hold the password" }
             return content
         }
+    }
+}
+
+/** The RabbitMQ Streams add-on's rows of the shared configuration (the library authors' configuration page). */
+class RabbitSharedVariables : SharedVariables {
+    override fun variables(): List<SharedVariable> {
+        val r = "snodra.messaging.rabbitmq."
+        val s = SharedVariable.Kind.STRING
+        val d = SharedVariable.Kind.DURATION
+        val p = SharedVariable.Kind.PATH
+        val b = SharedVariable.Kind.BOOLEAN
+        return listOf(
+            SharedVariable("SNODRA_RABBITMQ_HOSTS", "${r}hosts", SharedVariable.Kind.LIST),
+            SharedVariable("SNODRA_RABBITMQ_PORT", "${r}port", SharedVariable.Kind.INTEGER),
+            SharedVariable("SNODRA_RABBITMQ_VIRTUAL_HOST", "${r}virtual-host", s),
+            SharedVariable("SNODRA_RABBITMQ_USERNAME", "${r}username", s),
+            SharedVariable("SNODRA_RABBITMQ_PASSWORD", "${r}password", s, secret = true),
+            SharedVariable("SNODRA_RABBITMQ_PASSWORD_FILE", "${r}password-file", p),
+            SharedVariable("SNODRA_RABBITMQ_TLS", "${r}tls", b),
+            SharedVariable("SNODRA_RABBITMQ_TLS_CA_FILE", "${r}tls-ca-file", p),
+            SharedVariable("SNODRA_RABBITMQ_LOAD_BALANCER", "${r}load-balancer", b),
+            SharedVariable("SNODRA_RABBITMQ_OFFSET_STORE_MESSAGES", "${r}offset-store-messages", SharedVariable.Kind.LONG),
+            SharedVariable("SNODRA_RABBITMQ_OFFSET_STORE_INTERVAL_MS", "${r}offset-store-interval", d),
+            SharedVariable("SNODRA_RABBITMQ_CONFIRM_TIMEOUT_MS", "${r}confirm-timeout", d),
+            SharedVariable("SNODRA_RABBITMQ_REQUEST_TIMEOUT_MS", "${r}request-timeout", d),
+            SharedVariable("SNODRA_RABBITMQ_STATUS_REFRESH_MS", "${r}status-refresh", d),
+            SharedVariable("SNODRA_RABBITMQ_MANAGEMENT_URL", "${r}management.url", s),
+            SharedVariable("SNODRA_RABBITMQ_MANAGEMENT_USERNAME", "${r}management.username", s),
+            SharedVariable("SNODRA_RABBITMQ_MANAGEMENT_PASSWORD", "${r}management.password", s, secret = true),
+            SharedVariable("SNODRA_RABBITMQ_MANAGEMENT_PASSWORD_FILE", "${r}management.password-file", p),
+            SharedVariable("SNODRA_RABBITMQ_MANAGEMENT_CA_FILE", "${r}management.ca-file", p),
+            SharedVariable("SNODRA_RABBITMQ_MANAGEMENT_TIMEOUT_MS", "${r}management.timeout", d),
+        )
     }
 }

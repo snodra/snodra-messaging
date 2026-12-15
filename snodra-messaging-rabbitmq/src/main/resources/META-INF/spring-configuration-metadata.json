@@ -96,6 +96,20 @@
       "defaultValue": "30s"
     },
     {
+      "name": "snodra.messaging.rabbitmq.request-timeout",
+      "type": "java.time.Duration",
+      "description": "The longest one request on a stream connection waits; positive. Shared environment variable SNODRA_RABBITMQ_REQUEST_TIMEOUT_MS.",
+      "sourceType": "com.damoreira.snodra.messaging.rabbitmq.RabbitProperties",
+      "defaultValue": "10s"
+    },
+    {
+      "name": "snodra.messaging.rabbitmq.status-refresh",
+      "type": "java.time.Duration",
+      "description": "How often a subscription reads the end of each active partition, once every end is known; positive. Shared environment variable SNODRA_RABBITMQ_STATUS_REFRESH_MS.",
+      "sourceType": "com.damoreira.snodra.messaging.rabbitmq.RabbitProperties",
+      "defaultValue": "5s"
+    },
+    {
       "name": "snodra.messaging.rabbitmq.management.url",
       "type": "java.lang.String",
       "description": "The RabbitMQ management API (http(s)://host:port, no credentials in it; plugin rabbitmq_stream_management, metrics collection on): declares the capability replay. Asked once at startup.",
@@ -124,6 +138,13 @@
       "type": "java.nio.file.Path",
       "description": "PEM CA certificates of an https management API.",
       "sourceType": "com.damoreira.snodra.messaging.rabbitmq.RabbitProperties$Management"
+    },
+    {
+      "name": "snodra.messaging.rabbitmq.management.timeout",
+      "type": "java.time.Duration",
+      "description": "The longest one management API request waits; positive. Shared environment variable SNODRA_RABBITMQ_MANAGEMENT_TIMEOUT_MS.",
+      "sourceType": "com.damoreira.snodra.messaging.rabbitmq.RabbitProperties$Management",
+      "defaultValue": "5s"
     }
   ],
   "hints": [

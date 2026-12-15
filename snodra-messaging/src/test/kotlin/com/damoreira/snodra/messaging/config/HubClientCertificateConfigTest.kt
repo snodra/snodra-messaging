@@ -65,6 +65,8 @@ class HubClientCertificateConfigTest {
         context.environment.propertySources.addFirst(
             SystemEnvironmentPropertySource("test-" + StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, mapOf(*pairs)),
         )
+        // As Boot does for a real application: the shared variables become the properties.
+        SharedEnvironment().postProcessEnvironment(context.environment, org.springframework.boot.SpringApplication())
     }
 
     private fun starter() = ApplicationContextRunner()

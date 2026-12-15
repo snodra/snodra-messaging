@@ -198,49 +198,49 @@
     {
       "name": "snodra.messaging.hub.token",
       "type": "java.lang.String",
-      "description": "Static token sent in Register.credentials.token of every hub stream (hub access control). Optional; empty is the same as none. Never logged and redacted in toString and in the actuator configprops and env output. Environment variable SNODRA_MESSAGING_HUB_TOKEN, or SNODRA_SERVER_TOKEN when this property is unset.",
+      "description": "Static token sent in Register.credentials.token of every hub stream (hub access control). Optional; empty is the same as none. Never logged and redacted in toString and in the actuator configprops and env output. Shared environment variable SNODRA_SERVER_TOKEN.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$Hub"
     },
     {
       "name": "snodra.messaging.hub.token-file",
       "type": "java.nio.file.Path",
-      "description": "File holding the hub token (a container secret), trimmed at both ends: read at startup, where an unreadable or empty file fails the startup, and again on every reconnect. Wins over snodra.messaging.hub.token when both are set. Environment variable SNODRA_MESSAGING_HUB_TOKEN_FILE, or SNODRA_SERVER_TOKEN_FILE when this property is unset.",
+      "description": "File holding the hub token (a container secret), trimmed at both ends: read at startup, where an unreadable or empty file fails the startup, and again on every reconnect. Wins over snodra.messaging.hub.token when both are set. Shared environment variable SNODRA_SERVER_TOKEN_FILE.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$Hub"
     },
     {
       "name": "snodra.messaging.hub.oauth2.token-uri",
       "type": "java.net.URI",
-      "description": "OAuth2 token endpoint (for example https://<host>/realms/<realm>/protocol/openid-connect/token on an OpenID Connect provider). Setting it turns OAuth2 client-credentials authentication on: the service registers with the access token as a jwt credential and renews it before it expires. http is allowed and warns unless the host is loopback or a single-label name. Cannot be combined with hub.token or hub.token-file. Environment variable SNODRA_MESSAGING_HUB_OAUTH2_TOKEN_URI, or SNODRA_SERVER_OAUTH2_TOKEN_URI when this property is unset.",
+      "description": "OAuth2 token endpoint (for example https://<host>/realms/<realm>/protocol/openid-connect/token on an OpenID Connect provider). Setting it turns OAuth2 client-credentials authentication on: the service registers with the access token as a jwt credential and renews it before it expires. http is allowed and warns unless the host is loopback or a single-label name. Cannot be combined with hub.token or hub.token-file. Shared environment variable SNODRA_SERVER_OAUTH2_TOKEN_URI.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$OAuth2"
     },
     {
       "name": "snodra.messaging.hub.oauth2.client-id",
       "type": "java.lang.String",
-      "description": "The confidential client's id, which is the azp of its tokens and must be the service name. Defaults to snodra.messaging.service-name. Environment variable SNODRA_SERVER_OAUTH2_CLIENT_ID when this property is unset.",
+      "description": "The confidential client's id, which is the azp of its tokens and must be the service name. Defaults to snodra.messaging.service-name. Shared environment variable SNODRA_SERVER_OAUTH2_CLIENT_ID.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$OAuth2"
     },
     {
       "name": "snodra.messaging.hub.oauth2.client-secret",
       "type": "java.lang.String",
-      "description": "The client secret. Never logged and redacted in toString and in the actuator configprops and env output; prefer client-secret-file. Environment variable SNODRA_MESSAGING_HUB_OAUTH2_CLIENT_SECRET, or SNODRA_SERVER_OAUTH2_CLIENT_SECRET when this property is unset.",
+      "description": "The client secret. Never logged and redacted in toString and in the actuator configprops and env output; prefer client-secret-file. Shared environment variable SNODRA_SERVER_OAUTH2_CLIENT_SECRET.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$OAuth2"
     },
     {
       "name": "snodra.messaging.hub.oauth2.client-secret-file",
       "type": "java.nio.file.Path",
-      "description": "File holding the client secret (a container secret), trimmed at both ends: read at startup, where an unreadable or empty file fails the startup, and again on every token fetch, so a rotated secret applies without a restart. Wins over client-secret. Environment variable SNODRA_MESSAGING_HUB_OAUTH2_CLIENT_SECRET_FILE, or SNODRA_SERVER_OAUTH2_CLIENT_SECRET_FILE when this property is unset.",
+      "description": "File holding the client secret (a container secret), trimmed at both ends: read at startup, where an unreadable or empty file fails the startup, and again on every token fetch, so a rotated secret applies without a restart. Wins over client-secret. Shared environment variable SNODRA_SERVER_OAUTH2_CLIENT_SECRET_FILE.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$OAuth2"
     },
     {
       "name": "snodra.messaging.hub.oauth2.scope",
       "type": "java.lang.String",
-      "description": "scope of the token request, as sent (space-separated); none by default. Environment variable SNODRA_SERVER_OAUTH2_SCOPE when this property is unset.",
+      "description": "scope of the token request, as sent (space-separated); none by default. Shared environment variable SNODRA_SERVER_OAUTH2_SCOPE.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$OAuth2"
     },
     {
       "name": "snodra.messaging.hub.oauth2.ca-file",
       "type": "java.nio.file.Path",
-      "description": "PEM file with CA certificates to trust on top of the platform roots for an https token-uri (not the hub's CA: that is hub.tls.ca-file). Environment variable SNODRA_SERVER_OAUTH2_CA when this property is unset.",
+      "description": "PEM file with CA certificates to trust on top of the platform roots for an https token-uri (not the hub's CA: that is hub.tls.ca-file). Shared environment variable SNODRA_SERVER_OAUTH2_CA_FILE.",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$OAuth2"
     },
     {
@@ -291,13 +291,13 @@
     {
       "name": "snodra.messaging.hub.tags",
       "type": "java.util.Map<java.lang.String,java.lang.String>",
-      "description": "Labels announced in Register.tags, for example zone=eu-1; unkeyed requests prefer instances whose tags match the sender's.",
+      "description": "Labels announced in Register.tags, for example zone=eu-1; unkeyed requests prefer instances whose tags match the sender's. Shared environment variable SNODRA_SERVER_TAGS=zone=eu-1,tier=gold (keys keep their case).",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$Hub"
     },
     {
       "name": "snodra.messaging.hub.priorities",
       "type": "java.util.Map<java.lang.String,java.lang.Integer>",
-      "description": "Default Request.priority per message type name (types not listed send 0); higher is served first when the hub queues requests.",
+      "description": "Default Request.priority per message type name (types not listed send 0); higher is served first when the hub queues requests. Shared environment variable SNODRA_SERVER_PRIORITIES=orders.PlaceOrder=5,orders.Cancel=1 (type names keep their case).",
       "sourceType": "com.damoreira.snodra.messaging.config.SnodraMessagingProperties$Hub"
     },
     {

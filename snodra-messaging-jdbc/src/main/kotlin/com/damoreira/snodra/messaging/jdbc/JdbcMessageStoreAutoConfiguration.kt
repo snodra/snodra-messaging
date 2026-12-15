@@ -13,6 +13,8 @@ import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import com.damoreira.snodra.messaging.config.SharedVariable
+import com.damoreira.snodra.messaging.config.SharedVariables
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails
@@ -170,6 +172,19 @@ object JdbcDialects {
         JdbcSchema.verify(c, dialect, overridden)
         dialect
     }
+}
+
+/** The SQL store's rows of the shared configuration (the library authors' configuration page): `SNODRA_STORE_SQL_*`. */
+class JdbcSharedVariables : SharedVariables {
+    override fun variables(): List<SharedVariable> = listOf(
+        SharedVariable("SNODRA_STORE_SQL_URL", "spring.datasource.url", SharedVariable.Kind.STRING, secret = true),
+        SharedVariable(
+            "SNODRA_STORE_SQL_DIALECT", "snodra.messaging.store.jdbc.dialect", SharedVariable.Kind.ENUM,
+            values = SqlDialect.all.map { it.name },
+        ),
+        SharedVariable("SNODRA_STORE_SQL_NOTIFY", "snodra.messaging.store.jdbc.notify", SharedVariable.Kind.BOOLEAN),
+        SharedVariable("SNODRA_STORE_SQL_PURGE_INTERVAL_MS", "snodra.messaging.store.jdbc.purge-interval", SharedVariable.Kind.DURATION),
+    )
 }
 
 /**

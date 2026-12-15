@@ -40,7 +40,7 @@ driver of its database.
 
 ## Usage
 
-With a `DataSource` in the application (Boot's `spring.datasource.*`) that is all: the store is created, its schema applied at
+With a `DataSource` in the application (Boot's `spring.datasource.*`; `SNODRA_STORE_SQL_URL` sets `spring.datasource.url`) that is all: the store is created, its schema applied at
 startup and its retention run every minute. Every Snodra library reads and writes the same tables, so services written with any of them can share one database layout.
 
 ### Requirements
@@ -61,14 +61,17 @@ transaction takes a second one; with one it would wait for itself).
 
 ### Settings
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `snodra.messaging.store.type` | the only one | `jdbc` chooses this store when another store add-on is on the classpath too (the MongoDB one, say); naming another store (`mongo`, `memory`) makes this one step back. Two store add-ons without the setting fail the startup, naming both. A `MessageStore` bean the application defines itself, of any type (a `JdbcMessageStore` of its own included), wins over every add-on. |
-| `snodra.messaging.store.init-schema` | `true` | Apply the schema at startup (see [Schema](https://github.com/snodra/snodra-messaging/blob/main/snodra-messaging-jdbc/README.md#schema)); `false` when the service runs the migration itself: then the startup checks the schema is there (version 1 or later). |
-| `snodra.messaging.store.jdbc.dialect` | detected | `postgresql` or `mysql`; unset, the dialect is the DataSource's database product. Set, it is used whatever the product name (a compatible database), and the server version is checked only when the product is the dialect's own. Another value fails the startup naming the supported ones. |
-| `snodra.messaging.store.jdbc.notify` | `true` | PostgreSQL: appends wake the outbox relays up at once (`LISTEN`/`NOTIFY`, [Relay wake-up](https://github.com/snodra/snodra-messaging/blob/main/snodra-messaging-jdbc/README.md#relay-wake-up)); `false`: the relays poll. |
-| `snodra.messaging.store.jdbc.purge-interval` | `1m` | How often the retention runs ([Retention](https://github.com/snodra/snodra-messaging/blob/main/snodra-messaging-jdbc/README.md#retention)); `0` turns it off (the service purges itself). |
-| `snodra.messaging.outbox.retention`, `idempotency.retention`, `external.calls.retention`, `sagas.ended-retention`, `sagas.dispatch-retention`, `sagas.failed-retention`, `deadlines.retention`, `events.dead-letter.retention` | the core's | What the purge keeps, as the MongoDB add-on's TTL indexes. |
+Each variable is one every official library reads ([configuration](https://snodra.damoreira.com/docs/library-authors/configuration/#sql-and-mongodb-add-ons));
+the property is Kotlin's own form of it. `SNODRA_STORE_SQL_DIALECT=postgres` and the old `SNODRA_STORE_SQL_DRIVER` fail the startup.
+
+| Variable | Property | Default | Meaning |
+|---|---|---|---|
+| — | `snodra.messaging.store.type` | the only one | `jdbc` chooses this store when another store add-on is on the classpath too (the MongoDB one, say); naming another store (`mongo`, `memory`) makes this one step back. Two store add-ons without the setting fail the startup, naming both. A `MessageStore` bean the application defines itself, of any type (a `JdbcMessageStore` of its own included), wins over every add-on. |
+| `SNODRA_STORE_INIT_SCHEMA` | `snodra.messaging.store.init-schema` | `true` | Apply the schema at startup (see [Schema](https://github.com/snodra/snodra-messaging/blob/main/snodra-messaging-jdbc/README.md#schema)); `false` when the service runs the migration itself: then the startup checks the schema is there (version 1 or later). |
+| `SNODRA_STORE_SQL_DIALECT` | `snodra.messaging.store.jdbc.dialect` | detected | `postgresql` or `mysql`; unset, the dialect is the DataSource's database product. Set, it is used whatever the product name (a compatible database), and the server version is checked only when the product is the dialect's own. Another value fails the startup naming the supported ones. |
+| `SNODRA_STORE_SQL_NOTIFY` | `snodra.messaging.store.jdbc.notify` | `true` | PostgreSQL: appends wake the outbox relays up at once (`LISTEN`/`NOTIFY`, [Relay wake-up](https://github.com/snodra/snodra-messaging/blob/main/snodra-messaging-jdbc/README.md#relay-wake-up)); `false`: the relays poll. |
+| `SNODRA_STORE_SQL_PURGE_INTERVAL_MS` | `snodra.messaging.store.jdbc.purge-interval` | `1m` | How often the retention runs ([Retention](https://github.com/snodra/snodra-messaging/blob/main/snodra-messaging-jdbc/README.md#retention)); `0` turns it off (the service purges itself). |
+| `SNODRA_OUTBOX_RETENTION_MS` and the other retentions | `snodra.messaging.outbox.retention`, `idempotency.retention`, `external.calls.retention`, `sagas.ended-retention`, `sagas.dispatch-retention`, `sagas.failed-retention`, `deadlines.retention`, `events.dead-letter.retention` | the core's | What the purge keeps, as the MongoDB add-on's TTL indexes. |
 
 A third-party store add-on follows the same convention: declare its `MessageStore` `@Bean` on its `@AutoConfiguration` class (or a
 class nested in it), annotated `@ConditionalOnNoApplicationMessageStore`. A store declared elsewhere (a class the auto-configuration

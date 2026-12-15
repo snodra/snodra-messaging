@@ -33,6 +33,10 @@ data class RabbitEventStoreSettings(
     val offsetStoreInterval: Duration = Duration.ofSeconds(5),
     /** The longest a publish waits for the broker's confirm (a connection that confirms nothing within it is replaced). */
     val confirmTimeout: Duration = Duration.ofSeconds(30),
+    /** The longest one request on a stream connection waits. */
+    val requestTimeout: Duration = Duration.ofSeconds(10),
+    /** How often a subscription reads the end of each active partition, once every end is known. */
+    val statusRefresh: Duration = Duration.ofSeconds(5),
     /** The management API: declares `replay` (a reset needs to know who reads); null without it. */
     val management: RabbitManagementSettings? = null,
 ) {
@@ -46,6 +50,8 @@ data class RabbitEventStoreSettings(
         require(offsetStoreMessages >= 1) { "snodra.messaging.rabbitmq.offset-store-messages must be at least 1, was $offsetStoreMessages" }
         require(confirmTimeout > Duration.ZERO) { "snodra.messaging.rabbitmq.confirm-timeout must be positive, was $confirmTimeout" }
         require(offsetStoreInterval > Duration.ZERO) { "snodra.messaging.rabbitmq.offset-store-interval must be positive, was $offsetStoreInterval" }
+        require(requestTimeout > Duration.ZERO) { "snodra.messaging.rabbitmq.request-timeout must be positive, was $requestTimeout" }
+        require(statusRefresh > Duration.ZERO) { "snodra.messaging.rabbitmq.status-refresh must be positive, was $statusRefresh" }
     }
 
     /** The port of a host given without one. */
@@ -68,7 +74,7 @@ data class RabbitEventStoreSettings(
     override fun toString(): String =
         "RabbitEventStoreSettings(hosts=$hosts, port=$port, virtualHost=$virtualHost, username=$username, password=<hidden>, tls=$tls, " +
             "tlsCaFile=$tlsCaFile, loadBalancer=$loadBalancer, offsetStoreMessages=$offsetStoreMessages, offsetStoreInterval=$offsetStoreInterval, " +
-            "confirmTimeout=$confirmTimeout, management=$management)"
+            "confirmTimeout=$confirmTimeout, requestTimeout=$requestTimeout, statusRefresh=$statusRefresh, management=$management)"
 
     companion object {
         const val DEFAULT_PORT = 5552
@@ -87,8 +93,11 @@ data class RabbitManagementSettings(
     val password: String? = null,
     /** PEM CA certificates of an `https` management API. */
     val caFile: Path? = null,
+    /** The longest one request to the management API waits. */
+    val timeout: Duration = Duration.ofSeconds(5),
 ) {
     init {
+        require(timeout > Duration.ZERO) { "snodra.messaging.rabbitmq.management.timeout must be positive, was $timeout" }
         val uri = runCatching { URI(url.trim()) }.getOrNull()
         require(uri != null && (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()) {
             "snodra.messaging.rabbitmq.management.url must be http(s)://host:port"
@@ -102,5 +111,5 @@ data class RabbitManagementSettings(
     fun login(streamUser: String, streamPassword: String): Pair<String, String> =
         (username ?: streamUser) to (password ?: streamPassword)
 
-    override fun toString(): String = "RabbitManagementSettings(url=$url, username=$username, password=<hidden>, caFile=$caFile)"
+    override fun toString(): String = "RabbitManagementSettings(url=$url, username=$username, password=<hidden>, caFile=$caFile, timeout=$timeout)"
 }

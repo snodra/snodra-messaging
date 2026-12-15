@@ -36,13 +36,14 @@ private val log = LoggerFactory.getLogger(RabbitManagement::class.java)
 internal class RabbitManagement(settings: RabbitManagementSettings, streamUser: String, streamPassword: String, private val virtualHost: String) :
     AutoCloseable {
     private val root = settings.url.trim().trimEnd('/')
+    private val timeout: Duration = settings.timeout
     private val authorization: String
     private val http: HttpClient
 
     init {
         val (user, password) = settings.login(streamUser, streamPassword)
         authorization = "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray())
-        val builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(REQUEST_TIMEOUT)
+        val builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(timeout)
         settings.caFile?.let { builder.sslContext(sslContext(it)) }
         http = builder.build()
         if (root.startsWith("http://", ignoreCase = true)) {
@@ -89,16 +90,16 @@ internal class RabbitManagement(settings: RabbitManagementSettings, streamUser: 
         consumers().filter { it.name == name && it.stream in streams }.map { it.member }.toSortedSet().toList()
 
     private fun get(path: String): JsonNode {
-        val request = HttpRequest.newBuilder(URI.create("$root/api/$path")).timeout(REQUEST_TIMEOUT)
+        val request = HttpRequest.newBuilder(URI.create("$root/api/$path")).timeout(timeout)
             .header("Authorization", authorization).header("Accept", "application/json").GET().build()
         // The whole exchange, the body included, within the request's deadline; the body at most MAX_ANSWER bytes.
         requests++
         val pending = http.sendAsync(request) { info -> BoundedBody(info.statusCode()) }
         val response = try {
-            pending.get(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
+            pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             pending.cancel(true)
-            throw failed("$path: no whole answer within $REQUEST_TIMEOUT")
+            throw failed("$path: no whole answer within $timeout")
         } catch (e: InterruptedException) {
             pending.cancel(true)
             Thread.currentThread().interrupt()
@@ -154,9 +155,6 @@ internal class RabbitManagement(settings: RabbitManagementSettings, streamUser: 
     private fun failed(why: String) = EventStoreException.Failed("the RabbitMQ management API ($root): $why")
 
     companion object {
-        /** The longest one request to the management API may take. */
-        val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(5)
-
         /** The largest answer read from the management API. */
         const val MAX_ANSWER = 16 * 1024 * 1024
 

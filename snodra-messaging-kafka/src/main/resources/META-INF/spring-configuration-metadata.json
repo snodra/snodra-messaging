@@ -6,6 +6,18 @@
       "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties"
     },
     {
+      "name": "snodra.messaging.kafka.sasl",
+      "type": "com.damoreira.snodra.messaging.kafka.KafkaProperties$Sasl",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties",
+      "sourceMethod": "getSasl()"
+    },
+    {
+      "name": "snodra.messaging.kafka.tls",
+      "type": "com.damoreira.snodra.messaging.kafka.KafkaProperties$Tls",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties",
+      "sourceMethod": "getTls()"
+    },
+    {
       "name": "snodra.messaging.external.kafka",
       "type": "com.damoreira.snodra.messaging.kafka.KafkaExternalProperties",
       "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaExternalProperties"
@@ -22,7 +34,7 @@
     {
       "name": "snodra.messaging.kafka.client-properties",
       "type": "java.util.Map<java.lang.String,java.lang.String>",
-      "description": "Kafka client properties added to the producer's, the consumers' and the admin client's configuration (security, client ids, quotas). They never replace what the store depends on (the group, the deserializers, manual commits, acks and idempotence); their values never appear in logs.",
+      "description": "Kafka client properties added to the producer's, the consumers' and the admin client's configuration (client ids, quotas). They never replace what the store depends on (the group, the deserializers, manual commits, acks and idempotence); their values never appear in logs.",
       "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties"
     },
     {
@@ -45,6 +57,54 @@
       "description": "The most records one poll of a subscription takes from the brokers.",
       "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties",
       "defaultValue": 100
+    },
+    {
+      "name": "snodra.messaging.kafka.security-protocol",
+      "type": "java.lang.String",
+      "description": "PLAINTEXT, SSL, SASL_PLAINTEXT or SASL_SSL: the client's security.protocol. Unset: the client's default. Shared environment variable SNODRA_KAFKA_SECURITY_PROTOCOL. Together with client-properties[security.protocol] it fails the startup.",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties"
+    },
+    {
+      "name": "snodra.messaging.kafka.sasl.mechanism",
+      "type": "java.lang.String",
+      "description": "PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512: the client's sasl.mechanism; needed with a SASL user. Shared environment variable SNODRA_KAFKA_SASL_MECHANISM.",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties$Sasl"
+    },
+    {
+      "name": "snodra.messaging.kafka.sasl.username",
+      "type": "java.lang.String",
+      "description": "The SASL user; with its password it becomes the client's sasl.jaas.config. Shared environment variable SNODRA_KAFKA_SASL_USERNAME.",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties$Sasl"
+    },
+    {
+      "name": "snodra.messaging.kafka.sasl.password",
+      "type": "java.lang.String",
+      "description": "The SASL password; never logged, masked in the actuator output. Shared environment variable SNODRA_KAFKA_SASL_PASSWORD.",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties$Sasl"
+    },
+    {
+      "name": "snodra.messaging.kafka.sasl.password-file",
+      "type": "java.nio.file.Path",
+      "description": "A file holding the SASL password, trimmed, read at startup; wins over the password. Shared environment variable SNODRA_KAFKA_SASL_PASSWORD_FILE.",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties$Sasl"
+    },
+    {
+      "name": "snodra.messaging.kafka.tls.ca-file",
+      "type": "java.nio.file.Path",
+      "description": "PEM CA certificates of the brokers (the client's ssl.truststore.location, type PEM). Shared environment variable SNODRA_KAFKA_TLS_CA_FILE.",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties$Tls"
+    },
+    {
+      "name": "snodra.messaging.kafka.tls.client-cert-file",
+      "type": "java.nio.file.Path",
+      "description": "PEM client certificate chain (the client's ssl.keystore.certificate.chain); needs the key file. Shared environment variable SNODRA_KAFKA_TLS_CLIENT_CERT_FILE.",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties$Tls"
+    },
+    {
+      "name": "snodra.messaging.kafka.tls.client-key-file",
+      "type": "java.nio.file.Path",
+      "description": "PEM private key of the client certificate, unencrypted PKCS#8 (the client's ssl.keystore.key). Shared environment variable SNODRA_KAFKA_TLS_CLIENT_KEY_FILE.",
+      "sourceType": "com.damoreira.snodra.messaging.kafka.KafkaProperties$Tls"
     },
     {
       "name": "snodra.messaging.external.kafka.sources",

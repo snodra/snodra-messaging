@@ -75,14 +75,18 @@ class KafkaEventStoreAutoConfiguration {
     }
 }
 
-/** The settings whose values may hold Kafka secrets, in every form (property, relaxed environment variable, configprops key). */
+/**
+ * The settings whose values may hold Kafka secrets, in every form (property, relaxed environment variable, shared variable,
+ * configprops key): the client properties, the partner sources' properties and the SASL password (its file is a path and stays visible).
+ */
 internal object KafkaSecretKeys {
     private const val CLIENT_PROPERTIES = "snodramessagingkafkaclientproperties"
     private val partnerProperties = Regex("snodramessagingexternalkafkasources[a-z0-9]*properties.*")
+    private val passwords = setOf("snodramessagingkafkasaslpassword", "snodrakafkasaslpassword")
 
     fun matches(key: String?): Boolean {
         val normalized = key?.lowercase()?.filter { it.isLetterOrDigit() } ?: return false
-        return normalized.startsWith(CLIENT_PROPERTIES) || partnerProperties.matches(normalized)
+        return normalized.startsWith(CLIENT_PROPERTIES) || partnerProperties.matches(normalized) || normalized in passwords
     }
 }
 

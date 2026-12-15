@@ -12,7 +12,7 @@ internal data class Part(val segment: String, val stream: String)
 /**
  * Opens the stream protocol connections ([Client]s) of one store, subscription or call: to the configured hosts (the first that
  * answers), or to the node a stream's leader is on, as the broker advertises it (with a load balancer: through the hosts until
- * the connection lands on that node). Every connection carries [connectionName] and every request is bounded by [RPC_TIMEOUT].
+ * the connection lands on that node). Every connection carries [connectionName] and every request is bounded by the settings' request timeout.
  */
 internal open class RabbitConnector(private val settings: RabbitEventStoreSettings, private val connectionName: String) {
     private val ssl = if (settings.tls) {
@@ -28,7 +28,7 @@ internal open class RabbitConnector(private val settings: RabbitEventStoreSettin
             .virtualHost(settings.virtualHost)
             .username(settings.username).password(settings.password)
             .clientProperty("connection_name", connectionName)
-            .rpcTimeout(RPC_TIMEOUT)
+            .rpcTimeout(settings.requestTimeout)
         ssl?.let(parameters::sslContext)
         configure(parameters)
         return try {
@@ -72,9 +72,6 @@ internal open class RabbitConnector(private val settings: RabbitEventStoreSettin
     }
 
     companion object {
-        /** The longest one request on a connection may take. */
-        val RPC_TIMEOUT: Duration = Duration.ofSeconds(10)
-
         /** How many connections through a load balancer are tried to reach one node. */
         const val LOAD_BALANCER_TRIES = 32
 

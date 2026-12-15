@@ -7,7 +7,7 @@ snodra:
     hub:
       address: ${SNODRA_SERVER_ADDRESS:static://localhost:7002}
     kafka:
-      bootstrap-servers: ${SNODRA_KAFKA_BOOTSTRAP:localhost:9092}
+      bootstrap-servers: ${SNODRA_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     external:
       kafka:
         sources:

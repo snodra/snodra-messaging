@@ -14,8 +14,10 @@ import java.time.Duration
 import java.util.UUID
 
 /**
- * `snodra.messaging.*` settings (see `02-messaging.md`, "Configuration keys"). Durations accept Boot's simple form
- * (`200ms`, `5s`, `7d`); environment variables use relaxed binding (`SNODRA_MESSAGING_HUB_ADDRESS`).
+ * `snodra.messaging.*` settings. The shared environment variables of every official library (`SNODRA_SERVICE_NAME`,
+ * `SNODRA_SERVER_ADDRESS`, `SNODRA_OUTBOX_LEASE_MS`, ...) set them ([SharedEnvironment]). These properties are Kotlin's own form:
+ * durations accept every format of Boot's binding (`200ms`, `5s`, `7d`, `PT5S`), and relaxed binding gives them environment names
+ * too (`SNODRA_MESSAGING_HUB_ADDRESS`).
  */
 @ConfigurationProperties("snodra.messaging")
 data class SnodraMessagingProperties(
@@ -79,9 +81,15 @@ data class SnodraMessagingProperties(
          * 100): weights its share of routing.
          */
         val loadFactor: Int = 100,
-        /** Labels announced in `Register.tags` (for example `zone: eu-1`); unkeyed requests prefer matching instances. */
+        /**
+         * Labels announced in `Register.tags` (for example `zone: eu-1`); unkeyed requests prefer matching instances. As one
+         * variable: `SNODRA_SERVER_TAGS=zone=eu-1,tier=gold`, keys keeping their case.
+         */
         val tags: Map<String, String> = emptyMap(),
-        /** Default `Request.priority` per message type name; types not listed send 0. Higher is served first when queued. */
+        /**
+         * Default `Request.priority` per message type name; types not listed send 0. Higher is served first when queued. As one
+         * variable: `SNODRA_SERVER_PRIORITIES=orders.PlaceOrder=5,orders.Cancel=1`, type names keeping their case.
+         */
         val priorities: Map<String, Int> = emptyMap(),
         /** Opt-in retry of failed sends (see `RetryClassification`). */
         val retry: Retry = Retry(),
@@ -101,22 +109,21 @@ data class SnodraMessagingProperties(
         /**
          * Static token sent in `Register.credentials.token` of every hub stream: the hub in mode `enforce`
          * (or `permissive`) looks it up in its ACL. Optional; an empty value is the same as none. Never logged, and
-         * redacted in [toString] and in the actuator's `configprops` and `env` output. Environment variable
-         * `SNODRA_MESSAGING_HUB_TOKEN` (relaxed binding), or `SNODRA_SERVER_TOKEN` when this property is unset.
+         * redacted in [toString] and in the actuator's `configprops` and `env` output. Shared variable `SNODRA_SERVER_TOKEN`.
          */
         val token: String? = null,
         /**
          * File holding the token (a container secret, for example `/run/secrets/snodra-server-token`): read at startup (a file
          * that cannot be read, or holds only whitespace, fails it) and again on every reconnect, so a rotated secret is picked
-         * up without a restart. Trimmed at both ends. When both [token] and this are set, the file wins. Environment variable
-         * `SNODRA_MESSAGING_HUB_TOKEN_FILE`, or `SNODRA_SERVER_TOKEN_FILE` when this property is unset.
+         * up without a restart. Trimmed at both ends. When both [token] and this are set, the file wins. Shared variable
+         * `SNODRA_SERVER_TOKEN_FILE`.
          */
         val tokenFile: Path? = null,
         /** TLS towards the hub: off by default (plain text). */
         val tls: Tls = Tls(),
         /**
          * OAuth2 client-credentials authentication: the service gets an access token from [OAuth2.tokenUri] and
-         * registers with it as a `jwt` credential, renewing it before it expires. Off unless a token URI is set (here or as
+         * registers with it as a `jwt` credential, renewing it before it expires. Off unless a token URI is set (shared variable
          * `SNODRA_SERVER_OAUTH2_TOKEN_URI`); cannot be combined with [token] or [tokenFile].
          */
         val oauth2: OAuth2 = OAuth2(),
@@ -202,9 +209,8 @@ data class SnodraMessagingProperties(
     }
 
     /**
-     * `hub.oauth2.*`. Every setting also reads the plain environment variable `SNODRA_SERVER_OAUTH2_<NAME>` (`TOKEN_URI`,
-     * `CLIENT_ID`, `CLIENT_SECRET`, `CLIENT_SECRET_FILE`, `SCOPE`, and `CA` for [caFile]) when its property is unset; relaxed binding
-     * gives `SNODRA_MESSAGING_HUB_OAUTH2_*` as well.
+     * `hub.oauth2.*`. The shared variables `SNODRA_SERVER_OAUTH2_<NAME>` set them (`TOKEN_URI`, `CLIENT_ID`, `CLIENT_SECRET`,
+     * `CLIENT_SECRET_FILE`, `SCOPE`, `CA_FILE`).
      */
     data class OAuth2(
         /** The provider's token endpoint (OpenID Connect, for example `https://<host>/realms/<realm>/protocol/openid-connect/token`). `http` is allowed (a compose network) and warns unless the host is loopback or a single-label name. */
