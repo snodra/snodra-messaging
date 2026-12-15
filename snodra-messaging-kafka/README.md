@@ -96,6 +96,9 @@ is its consumer group, `<prefix>.<processor>`.
   authorization or an invalid topic is given up at once; other failures are retried by the outbox relay.
 - The committed offset is the next one to read, after the record was acknowledged; a new group starts at the earliest
   offset. Processed-event markers suppress the redeliveries.
+- A redelivery only moves back: it seeks a partition back to an offset before the next one, changes nothing for the next
+  one itself, and refuses one ahead of it (a seek forward would skip the records between) and an acknowledgement or a
+  redelivery at or past the partition's head, as invalid.
 - A dead letter goes to `<topic>.dlt` in mode `event-store`. The store never creates or changes a topic: create the
   topic and its `.dlt` first, or turn broker auto-creation on.
 

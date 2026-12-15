@@ -63,7 +63,7 @@ the property is Kotlin's own form of it.
 | Variable | Property | Default | Meaning |
 |---|---|---|---|
 | — | `snodra.messaging.store.type` | the only one | `mongo` chooses this store when another store add-on is on the classpath too; naming another (`jdbc`, `memory`) makes this one step back. Two store add-ons without the setting fail the startup, naming both. A `MessageStore` bean the application defines itself wins over every add-on |
-| `SNODRA_STORE_INIT_SCHEMA` | `snodra.messaging.store.init-schema` | `true` | Create the indexes at startup (idempotent); `false` when the service creates them itself |
+| `SNODRA_STORE_INIT_SCHEMA` | `snodra.messaging.store.init-schema` | `true` | Create the indexes at startup (idempotent); `false` when the service creates them itself: the startup then checks every index by name, with its keys, uniqueness, partial filter and TTL, and fails naming what differs |
 | `SNODRA_OUTBOX_RETENTION_MS` | `snodra.messaging.outbox.retention` | `7d` | Sent outbox entries are deleted after this |
 | `SNODRA_IDEMPOTENCY_RETENTION_MS` | `snodra.messaging.idempotency.retention` | `30d` | Processed-event markers |
 | `SNODRA_EXTERNAL_CALLS_RETENTION_MS` | `snodra.messaging.external.calls.retention` | `30d` | External-call records, after their last update |
@@ -74,13 +74,16 @@ the property is Kotlin's own form of it.
 | `SNODRA_EVENTS_DEAD_LETTER_RETENTION_MS` | `snodra.messaging.events.dead-letter.retention` | `30d` | Dead letters (each carries its `expireAt`) |
 
 The retentions are TTL indexes, so MongoDB's TTL monitor (about every 60 seconds) does the deleting. Give every
-instance sharing a database the same retentions.
+instance sharing a database the same retentions. A TTL index takes whole seconds and MongoDB's `expireAfterSeconds` is a
+32-bit integer: a retention above `2147483647s` fails the startup naming the setting. Every dead-letter read leaves out a
+letter whose `expireAt` passed, whenever the TTL monitor gets to it, so an expired letter never blocks its key.
 
 ### Guarantees
 
 - **Transactions, not a side write.** Writes that belong with the service's (an outbox entry, a marker, the saga state)
   join the transaction through the `MongoTemplate`'s session; what must commit on its own (dead letters, processor
-  control) is written outside it. A rollback leaves no event and no marker.
+  control) is written outside it. A rollback leaves no event and no marker. A transaction that is not the store's own
+  (another MongoDB store's, another database's, a JDBC or JPA manager's) is refused with an error, never written around.
 - **The shared layout.** The collections `outbox`, `processed_events`, `dead_letters`, `processor_control`,
   `external_calls`, `sagas`, `saga_dispatch`, `saga_dispatch_leases`, `deadlines` and `saga_failures`, with no `_class`
   field: a Kotlin, Rust, Go, Python or TypeScript instance can share one database.

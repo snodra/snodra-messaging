@@ -353,7 +353,10 @@ The MongoDB add-on expires documents through TTL indexes; SQL has none, so this 
 transaction): sent outbox entries, processed markers, external calls, ended sagas (their associations with them), dispatched and
 failed saga-dispatch entries, fired or cancelled deadlines and saga failures older than their retention, expired dead letters and
 dispatch leases that passed. Pending outbox entries, live sagas and scheduled deadlines are never purged. Every instance runs
-it; concurrent purges delete disjoint rows or nothing.
+it; concurrent purges delete disjoint rows or nothing. A row deletes only if it still matches the purge's condition at the
+moment of the delete: one another transaction updated after the batch chose it (an external call settled again, a dispatch
+entry reset) is kept. On PostgreSQL the batch's `DELETE ... WHERE key IN (SELECT key ... LIMIT n)` repeats the condition
+outside the subquery; MySQL's `DELETE ... WHERE condition LIMIT n` checks it on the locked row already.
 
 ### Limits
 

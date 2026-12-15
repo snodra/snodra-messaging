@@ -105,7 +105,7 @@ milliseconds) or, without `_MS`, takes a unit (`SNODRA_RABBITMQ_CONFIRM_TIMEOUT=
 | `SNODRA_RABBITMQ_CONFIRM_TIMEOUT_MS` | `confirm-timeout` | `30s` | the longest a publish waits for the broker's confirm; a connection that confirms nothing within it is replaced (the relay retries) |
 | `SNODRA_RABBITMQ_REQUEST_TIMEOUT_MS` | `request-timeout` | `10s` | the longest one request on a stream connection waits; positive |
 | `SNODRA_RABBITMQ_STATUS_REFRESH_MS` | `status-refresh` | `5s` | how often a subscription reads the end of each active partition, once every end is known (every 500 ms until then); positive |
-| `SNODRA_RABBITMQ_MANAGEMENT_URL` | `management.url` | none | the management API (`http://rabbitmq:15672`, no credentials in the URL): declares `replay`; metrics collection must be on (`management.disable_stats = false`). Every request carries the user's credentials (Basic): a plain `http` URL logs a warning at startup, prefer `https` |
+| `SNODRA_RABBITMQ_MANAGEMENT_URL` | `management.url` | none | the management API (`http://rabbitmq:15672`, no credentials in the URL): declares `replay`; metrics collection must be on (neither `disable_stats` nor `disable_metrics_collector` set). Every request carries the user's credentials (Basic): a plain `http` URL logs a warning at startup, prefer `https` |
 | `SNODRA_RABBITMQ_MANAGEMENT_USERNAME` / `_PASSWORD` / `_PASSWORD_FILE` | `management.username` / `password` / `password-file` | the stream user's | the file wins over the password (trimmed at both ends; an empty one fails the startup); the password is masked in the actuator's output |
 | `SNODRA_RABBITMQ_MANAGEMENT_CA_FILE` | `management.ca-file` | none | PEM CA certificates of an `https` management API |
 | `SNODRA_RABBITMQ_MANAGEMENT_TIMEOUT_MS` | `management.timeout` | `5s` | the longest one management API request waits; positive |
@@ -128,8 +128,10 @@ The source and its dead-letter stream are the core's: `snodra.messaging.events.s
   name.
 - **Capabilities**: `browse`, `lag` and `native-dead-letter` always; **`replay` only with the management API**
   (`management.url`, plugin `rabbitmq_stream_management`): a reset is refused while an instance reads the processor, and only
-  that API can tell. The store asks it once at startup: it must answer (else the startup fails), and with its metrics off no
-  `replay` is declared. Without it, a reset is answered `UNSUPPORTED`.
+  that API can tell. The store asks it once at startup: it must answer (else the startup fails), and with its metrics off
+  (`disable_stats` or `disable_metrics_collector` true) no `replay` is declared. Without it, a reset is answered `UNSUPPORTED`.
+- **Positions** are stream offsets in decimal, from 0 to 2^63−1: a larger one is refused as invalid, and so are a
+  redelivery ahead of the next position and an acknowledgement or a redelivery at or past a partition's head.
 
 ### The layout on the wire (shared by every Snodra library)
 
