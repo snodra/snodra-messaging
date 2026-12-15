@@ -137,7 +137,7 @@ id; without it `<name>:<partition>:<offset>`), and its offset is committed after
 `null` ignores the record; one that keeps throwing is retried `events.consumer.max-attempts` times, then logged and
 skipped: never a dead letter, never a stopped source. `properties` cannot set the servers, the group, the deserializers
 or auto-commit (such an entry fails the startup, naming it), a partner's topic is never created, and the source names
-`processor`, `saga`, `ingress` and `failed` are reserved.
+`processor`, `saga`, `ingress` and `failed` are reserved, also as the first `:`-separated part of a name (`failed:x`).
 
 ## Documentation
 
