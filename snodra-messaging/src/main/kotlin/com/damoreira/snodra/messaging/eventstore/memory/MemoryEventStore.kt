@@ -109,6 +109,7 @@ class MemoryEventStore(
     private val segmentCount = settings.segments
 
     override suspend fun publish(event: OutgoingEvent) {
+        if (event.source.isEmpty()) throw EventStoreException.Invalid("the event has no source")
         locked {
             val log = log(event.source)
             val segment = event.key?.let { segmentOf(it, segmentCount) } ?: Math.floorMod(spread++, segmentCount)
@@ -121,14 +122,19 @@ class MemoryEventStore(
         }
     }
 
-    override suspend fun subscribe(spec: SubscriptionSpec): Subscription = locked {
+    override suspend fun subscribe(spec: SubscriptionSpec): Subscription = named(spec).let { locked {
         val member = Member(spec, "memory-${++members}")
         group(spec).members += member
         changed()
         member
-    }
+    } }
 
-    override fun admin(spec: SubscriptionSpec): SubscriptionAdmin = Admin(spec)
+    override fun admin(spec: SubscriptionSpec): SubscriptionAdmin = Admin(named(spec))
+
+    private fun named(spec: SubscriptionSpec): SubscriptionSpec {
+        if (spec.name.isEmpty() || spec.source.isEmpty()) throw EventStoreException.Invalid("a subscription needs a name and a source")
+        return spec
+    }
 
     override fun compare(a: String, b: String): Int = position(a).compareTo(position(b))
 

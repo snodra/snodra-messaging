@@ -28,6 +28,18 @@ class MemoryEventStoreTest {
     private suspend fun Subscription.nextWithin(ms: Long = 2_000): SubscriptionEvent? = withTimeoutOrNull(ms) { next() }
 
     @Test
+    fun anEmptySourceOrNameIsInvalid() = runBlocking {
+        val store = MemoryEventStore()
+        val noSource = assertFailsWith<com.damoreira.snodra.messaging.eventstore.EventStoreException.Invalid> { store.publish(event("e-1", "k", source = "")) }
+        assertEquals("invalid: the event has no source", noSource.message)
+        for (spec in listOf(SubscriptionSpec("", "snodra.events"), SubscriptionSpec("svc.default", ""))) {
+            val sub = assertFailsWith<com.damoreira.snodra.messaging.eventstore.EventStoreException.Invalid> { store.subscribe(spec) }
+            assertEquals("invalid: a subscription needs a name and a source", sub.message)
+            assertFailsWith<com.damoreira.snodra.messaging.eventstore.EventStoreException.Invalid> { store.admin(spec) }
+        }
+    }
+
+    @Test
     fun aKeyGoesToTheSegmentOfItsFnv1aHash() {
         // The FNV-1a 64 hash of the key's UTF-8 bytes, unsigned, modulo the segments.
         assertEquals(listOf(2, 1, 0, 1, 1), listOf("k", "order-1", "order-2", "é", "").map { MemoryEventStore.segmentOf(it, 4) })
