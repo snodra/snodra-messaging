@@ -83,7 +83,8 @@ class StoredEvent internal constructor(
  *   hands only once its previous holder gave it up (its next [Subscription.next] reports it revoked), so no two instances ever
  *   read one segment at once. What an instance had not acknowledged comes again to the next holder. A new name starts at the
  *   earliest position. [Subscription.next] wakes up at once when something it waits for happens (a publish, a resume, a
- *   reassignment).
+ *   reassignment). An ack or a redelivery of a position at or past the segment's head, and a redelivery ahead of the next
+ *   position (a redelivery only moves back), are [EventStoreException.Invalid] and change nothing.
  * - **Replay**: [admin] plans and applies resets (earliest, latest, a time, explicit positions) while no instance reads the
  *   subscription.
  * - Nothing is ever deleted: a long run keeps every event in memory.
@@ -271,6 +272,7 @@ class MemoryEventStore(
             val s = segmentIndex(segment)
             val p = position(position)
             locked {
+                belowHead(s, p, position)
                 if (s !in held) return@locked // given up: its next holder starts from what was acknowledged before
                 val committed = group(spec).committed
                 committed[s] = maxOf(committed[s] ?: 0L, p + 1)
@@ -281,10 +283,18 @@ class MemoryEventStore(
             val s = segmentIndex(segment)
             val p = position(position)
             locked {
+                belowHead(s, p, position)
                 val at = cursor[s] ?: return@locked
+                if (p > at) throw EventStoreException.Invalid("position $position is ahead of the next position $at of segment $s: a redelivery only moves back")
                 if (p < at) cursor[s] = p
                 changed()
             }
+        }
+
+        /** Under the store's lock: [EventStoreException.Invalid] unless [p] is a position segment [s] has (below its head). */
+        private fun belowHead(s: Int, p: Long, position: String) {
+            val head = head(spec.source, s)
+            if (p >= head) throw EventStoreException.Invalid("position $position is at or past the head $head of segment $s")
         }
 
         /** Under the store's lock: once it returned, no delivery leaves (a [next] that took one before returned it already). */

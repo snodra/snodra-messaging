@@ -132,6 +132,45 @@ class MemoryEventStoreTest {
     }
 
     @Test
+    fun anAckPastTheHeadIsRefused() = runBlocking {
+        val events = MemoryEventStore(MemoryEventStoreSettings(segments = 1), clock)
+        val spec = SubscriptionSpec("svc.default", "snodra.events")
+        events.publish(event("e-1", "k"))
+        events.publish(event("e-2", "k"))
+        val a = events.subscribe(spec)
+        assertEquals(SubscriptionEvent.Assigned(listOf("0")), a.nextWithin())
+        for (position in listOf("2", "7")) {
+            val refused = assertFailsWith<com.damoreira.snodra.messaging.eventstore.EventStoreException.Invalid> { a.ack("0", position) }
+            assertEquals("invalid: position $position is at or past the head 2 of segment 0", refused.message)
+        }
+        a.close()
+        val b = events.subscribe(spec)
+        assertEquals(SubscriptionEvent.Assigned(listOf("0")), b.nextWithin())
+        assertEquals("e-1", (b.nextWithin() as Delivery).headers[EventHeaders.ID], "the refused acks changed nothing")
+        b.ack("0", "1")
+        b.close()
+    }
+
+    @Test
+    fun aRedeliverAheadIsRefused() = runBlocking {
+        val events = MemoryEventStore(MemoryEventStoreSettings(segments = 1), clock)
+        listOf("e-1", "e-2", "e-3").forEach { events.publish(event(it, "k")) }
+        val sub = events.subscribe(SubscriptionSpec("svc.default", "snodra.events"))
+        assertEquals(SubscriptionEvent.Assigned(listOf("0")), sub.nextWithin())
+        assertEquals("e-1", (sub.nextWithin() as Delivery).headers[EventHeaders.ID])
+        // The next position is 1: 2 is ahead of it (a seek forward would skip e-2), 3 is the head.
+        val ahead = assertFailsWith<com.damoreira.snodra.messaging.eventstore.EventStoreException.Invalid> { sub.redeliver("0", "2") }
+        assertEquals("invalid: position 2 is ahead of the next position 1 of segment 0: a redelivery only moves back", ahead.message)
+        val head = assertFailsWith<com.damoreira.snodra.messaging.eventstore.EventStoreException.Invalid> { sub.redeliver("0", "3") }
+        assertEquals("invalid: position 3 is at or past the head 3 of segment 0", head.message)
+        sub.redeliver("0", "1") // the next one itself: nothing changes
+        assertEquals("e-2", (sub.nextWithin() as Delivery).headers[EventHeaders.ID])
+        sub.redeliver("0", "0") // back: e-1 again
+        assertEquals("e-1", (sub.nextWithin() as Delivery).headers[EventHeaders.ID])
+        sub.close()
+    }
+
+    @Test
     fun sourcesListsTheSourcesWithEvents() = runBlocking {
         val events = MemoryEventStore(MemoryEventStoreSettings(segments = 1), clock)
         val sub = events.subscribe(SubscriptionSpec("svc.default", "never.published"))
