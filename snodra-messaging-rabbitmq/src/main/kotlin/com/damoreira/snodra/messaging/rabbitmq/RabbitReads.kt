@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.rabbitmq
 
+import com.damoreira.snodra.messaging.DurationText
 import com.rabbitmq.stream.OffsetSpecification
 import com.rabbitmq.stream.impl.Client
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
@@ -201,7 +202,7 @@ internal class RabbitReads(private val connector: RabbitConnector) : AutoCloseab
         fun boundsOf(stream: String, first: Long, firstRead: ChunkRead?, lastRead: ChunkRead?): Bounds = when {
             firstRead == null && lastRead == null -> Bounds.EMPTY
             firstRead == null || lastRead == null -> throw EventStoreException.Failed(
-                "rabbitmq: $stream answered one of its first and last chunks and not the other within $QUIET",
+                "rabbitmq: $stream answered one of its first and last chunks and not the other within ${DurationText.of(QUIET)}",
             )
             else -> Bounds(first, maxOf(first, lastRead.first + lastRead.count), lastRead.timestampMs)
         }

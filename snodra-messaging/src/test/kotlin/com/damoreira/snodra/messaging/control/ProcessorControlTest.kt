@@ -801,7 +801,7 @@ class ProcessorControlTest {
         assertTrue(a.ask(prepare("op-1")).hasOk())
         val reply = a.ask(execute("op-1", earliest))
         assertEquals(ControlRefusal.CONTROL_REFUSAL_FAILED, reply.refusal(), reply.toString())
-        assertTrue("lease lost: the reset ran longer than 1 s" in reply.refused.message, reply.refused.message)
+        assertTrue("lease lost: the reset ran longer than 1s" in reply.refused.message, reply.refused.message)
         assertEquals(1L, support.committed(defaultGroup)[0])
         assertEquals(before, markers())
         assertTrue(a.ask(finish("op-1", aborted = true)).hasOk())

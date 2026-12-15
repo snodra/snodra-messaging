@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.saga
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.MessageContext
 import com.damoreira.snodra.messaging.RetryPolicy
 import com.damoreira.snodra.messaging.SendOptions
@@ -50,10 +51,10 @@ data class RelaySettings(
     val sendTimeout: Duration = Duration.ofMinutes(1),
 ) {
     init {
-        require(!pollInterval.isZero && !pollInterval.isNegative) { "pollInterval must be positive, was $pollInterval" }
-        require(!lease.isZero && !lease.isNegative) { "lease must be positive, was $lease" }
+        require(!pollInterval.isZero && !pollInterval.isNegative) { "pollInterval must be positive, was ${DurationText.of(pollInterval)}" }
+        require(!lease.isZero && !lease.isNegative) { "lease must be positive, was ${DurationText.of(lease)}" }
         require(parallelism >= 1 && batchSize >= 1) { "parallelism and batchSize must be >= 1" }
-        require(!sendTimeout.isZero && !sendTimeout.isNegative) { "sendTimeout must be positive, was $sendTimeout" }
+        require(!sendTimeout.isZero && !sendTimeout.isNegative) { "sendTimeout must be positive, was ${DurationText.of(sendTimeout)}" }
     }
 
     /** The backoff between the attempts of one command (validates [maxAttempts], [multiplier] and the backoffs). */
@@ -245,7 +246,7 @@ class SagaDispatchRelay(
             send.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             send.cancel(true)
-            RawOutcome.Transient("no answer within ${timeout.toMillis()} ms: the call was abandoned and its thread interrupted")
+            RawOutcome.Transient("no answer within ${DurationText.of(timeout)}: the call was abandoned and its thread interrupted")
         } catch (e: ExecutionException) {
             RawFailures.classify(e.cause ?: e)
         } catch (e: Exception) {
@@ -459,7 +460,7 @@ class SagaDispatchRelay(
         synchronized(this) {
             pool?.shutdown()
             if (pool?.awaitTermination(STOP_JOIN_MS, TimeUnit.MILLISECONDS) == false) {
-                log.warn("Saga dispatch sends are still running {} s after stop; abandoning them (their leases expire)", STOP_JOIN_MS / 1000)
+                log.warn("Saga dispatch sends are still running {} after stop; abandoning them (their leases expire)", DurationText.ofMillis(STOP_JOIN_MS))
                 pool?.shutdownNow()
             }
             pool = null

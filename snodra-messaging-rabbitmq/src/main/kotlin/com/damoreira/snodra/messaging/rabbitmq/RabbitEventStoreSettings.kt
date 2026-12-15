@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.rabbitmq
 
+import com.damoreira.snodra.messaging.DurationText
 import java.net.URI
 import java.nio.file.Path
 import java.time.Duration
@@ -48,10 +49,10 @@ data class RabbitEventStoreSettings(
             "snodra.messaging.rabbitmq.tls needs snodra.messaging.rabbitmq.tls-ca-file: the nodes are verified against it, never trusted unverified"
         }
         require(offsetStoreMessages >= 1) { "snodra.messaging.rabbitmq.offset-store-messages must be at least 1, was $offsetStoreMessages" }
-        require(confirmTimeout > Duration.ZERO) { "snodra.messaging.rabbitmq.confirm-timeout must be positive, was $confirmTimeout" }
-        require(offsetStoreInterval > Duration.ZERO) { "snodra.messaging.rabbitmq.offset-store-interval must be positive, was $offsetStoreInterval" }
-        require(requestTimeout > Duration.ZERO) { "snodra.messaging.rabbitmq.request-timeout must be positive, was $requestTimeout" }
-        require(statusRefresh > Duration.ZERO) { "snodra.messaging.rabbitmq.status-refresh must be positive, was $statusRefresh" }
+        require(confirmTimeout > Duration.ZERO) { "snodra.messaging.rabbitmq.confirm-timeout must be positive, was ${DurationText.of(confirmTimeout)}" }
+        require(offsetStoreInterval > Duration.ZERO) { "snodra.messaging.rabbitmq.offset-store-interval must be positive, was ${DurationText.of(offsetStoreInterval)}" }
+        require(requestTimeout > Duration.ZERO) { "snodra.messaging.rabbitmq.request-timeout must be positive, was ${DurationText.of(requestTimeout)}" }
+        require(statusRefresh > Duration.ZERO) { "snodra.messaging.rabbitmq.status-refresh must be positive, was ${DurationText.of(statusRefresh)}" }
     }
 
     /** The port of a host given without one. */
@@ -97,7 +98,7 @@ data class RabbitManagementSettings(
     val timeout: Duration = Duration.ofSeconds(5),
 ) {
     init {
-        require(timeout > Duration.ZERO) { "snodra.messaging.rabbitmq.management.timeout must be positive, was $timeout" }
+        require(timeout > Duration.ZERO) { "snodra.messaging.rabbitmq.management.timeout must be positive, was ${DurationText.of(timeout)}" }
         val uri = runCatching { URI(url.trim()) }.getOrNull()
         require(uri != null && (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()) {
             "snodra.messaging.rabbitmq.management.url must be http(s)://host:port"

@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.hub
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.server.v1.ErrorCode
 import com.damoreira.snodra.server.v1.EventContract
 import com.damoreira.snodra.server.v1.MessageContract
@@ -144,7 +145,7 @@ class HubConnections(
     private val gate = HandlerGate(maxConcurrentHandlers)
 
     init {
-        require(!statusInterval.isZero && !statusInterval.isNegative) { "statusInterval must be positive, was $statusInterval" }
+        require(!statusInterval.isZero && !statusInterval.isNegative) { "statusInterval must be positive, was ${DurationText.of(statusInterval)}" }
     }
 
     private class Member(val connection: HubConnection, val watcher: Job)
@@ -383,7 +384,7 @@ class HubConnections(
                 val changed = connection == null && leftMs > 0 && withTimeoutOrNull(leftMs) { live.first { it != hubs } } != null
                 if (!changed) {
                     throw HubUnavailableException(
-                        if (tried.isEmpty()) "no hub connected within $wait" else "no hub took the request within $wait",
+                        if (tried.isEmpty()) "no hub connected within ${DurationText.of(wait)}" else "no hub took the request within ${DurationText.of(wait)}",
                     )
                 }
                 tried.clear() // the live hubs changed: a hub that failed before may have a new stream
@@ -703,7 +704,7 @@ class HubConnections(
             if (stale.isNotEmpty()) {
                 val wait = rolloverDelay(certificate, stale)
                 if (!wait.isZero) {
-                    log.info("Renewed client certificate {} seen: starting the roll of {} hub(s) in {} ms (spreads the replicas of this service)", certificate.current.fingerprint, stale.size, wait.toMillis())
+                    log.info("Renewed client certificate {} seen: starting the roll of {} hub(s) in {} (spreads the replicas of this service)", certificate.current.fingerprint, stale.size, DurationText.of(wait))
                     delay(wait.toMillis())
                     // The files may have changed again meanwhile: roll to the pair that is current now, with no second wait.
                     certificate.refresh()
@@ -726,7 +727,7 @@ class HubConnections(
                 abandonedGeneration = certificate.generation
                 log.error(
                     "The roll of hub {} onto the renewed client certificate {} did not complete within {}; the other hubs keep the old pair until the files change again",
-                    connection.target, certificate.current.fingerprint, rolloverReconnectTimeout,
+                    connection.target, certificate.current.fingerprint, DurationText.of(rolloverReconnectTimeout),
                 )
                 break
             }

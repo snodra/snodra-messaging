@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.kafka
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
 import com.damoreira.snodra.messaging.eventstore.ReplayRange
 import com.damoreira.snodra.messaging.eventstore.ResetTarget
@@ -139,7 +140,7 @@ internal class KafkaSubscriptionAdmin(
         } catch (e: ExecutionException) {
             throw EventStoreException.Failed("the reset side of $group: ${e.cause?.message ?: e.message}", e)
         } catch (e: TimeoutException) {
-            throw EventStoreException.Failed("the reset side of $group did not answer within ${timeout} ms", e)
+            throw EventStoreException.Failed("the reset side of $group did not answer within ${DurationText.ofMillis(timeout)}", e)
         } catch (e: KafkaException) {
             throw EventStoreException.Failed("the reset side of $group: ${e.message}", e)
         }

@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.events
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.server.v1.ProcessorState
 import com.damoreira.snodra.server.v1.ProcessorStatus
 import com.damoreira.snodra.server.v1.SegmentStatus
@@ -257,7 +258,7 @@ class EventConsumer(
         if (reader !== Thread.currentThread()) {
             reader.join(stopTimeout.toMillis())
             if (reader.isAlive) {
-                log.warn("Event processor {} did not stop within {}: a handler is still running", processor, stopTimeout)
+                log.warn("Event processor {} did not stop within {}: a handler is still running", processor, DurationText.of(stopTimeout))
                 return // kept: start() waits for it rather than run a second reader beside it
             }
         }
@@ -298,7 +299,7 @@ class EventConsumer(
                         }
                     },
                     failed = { e, wait ->
-                        log.warn("Processor {}: the subscription {} failed, subscribing again in {}: {}", processor, spec.name, wait, e.toString())
+                        log.warn("Processor {}: the subscription {} failed, subscribing again in {}: {}", processor, spec.name, DurationText.of(wait), e.toString())
                         failing("subscription: ${e.message ?: e::class.java.simpleName}")
                     },
                 )

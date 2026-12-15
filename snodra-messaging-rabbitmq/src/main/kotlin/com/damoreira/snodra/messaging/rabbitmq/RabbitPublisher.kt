@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.rabbitmq
 
+import com.damoreira.snodra.messaging.DurationText
 import com.rabbitmq.stream.Constants
 import com.rabbitmq.stream.impl.Client
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
@@ -155,9 +156,9 @@ internal class RabbitPublisher(private val connector: RabbitConnector, private v
         if (outcome == null) {
             node.pending.remove(id)
             // A connection that does not confirm within the bound is replaced: it may have stopped reading.
-            node.lost("no confirm within $confirmTimeout")
+            node.lost("no confirm within ${DurationText.of(confirmTimeout)}")
             leaders.remove(stream)
-            throw EventStoreException.Failed("rabbitmq: publishing ${event.id} to $stream: no confirm within $confirmTimeout")
+            throw EventStoreException.Failed("rabbitmq: publishing ${event.id} to $stream: no confirm within ${DurationText.of(confirmTimeout)}")
         }
         outcome.exceptionOrNull()?.let {
             // A refused message too (e.g. the publisher no longer exists after its stream's leader moved): looked up and declared again.

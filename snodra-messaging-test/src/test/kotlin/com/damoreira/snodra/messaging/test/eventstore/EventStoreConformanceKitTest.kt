@@ -94,19 +94,19 @@ class EventStoreConformanceKitBoundsTest {
     @Test
     fun `a publish that never answers fails the check naming it`() {
         val message = failure(Stuck.PUBLISH)
-        assertTrue("check `headersRoundTrip`: publish " in message && "no answer within 1 s" in message, message)
+        assertTrue("check `headersRoundTrip`: publish " in message && "no answer within 1s" in message, message)
     }
 
     @Test
     fun `a close that never answers fails the check naming it`() {
         val message = failure(Stuck.CLOSE)
-        assertTrue("check `headersRoundTrip`: close conformance." in message && "no answer within 1 s" in message, message)
+        assertTrue("check `headersRoundTrip`: close conformance." in message && "no answer within 1s" in message, message)
     }
 
     @Test
     fun `a next that ignores its cancellation fails the check naming it`() {
         val message = failure(Stuck.NEXT)
-        assertTrue("check `headersRoundTrip`: next of conformance." in message && "no answer within 1 s" in message, message)
+        assertTrue("check `headersRoundTrip`: next of conformance." in message && "no answer within 1s" in message, message)
     }
 }
 

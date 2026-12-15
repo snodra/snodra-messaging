@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.jdbc
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.config.EventsAutoConfiguration
 import com.damoreira.snodra.messaging.config.SnodraMessagingAutoConfiguration
 import com.damoreira.snodra.messaging.config.SnodraMessagingProperties
@@ -216,7 +217,7 @@ class JdbcStorePurger(private val store: JdbcMessageStore, private val interval:
             val deleted = store.purgeExpired()
             if (deleted > 0) log.debug("Purged {} expired rows of the message store", deleted)
         } catch (e: Exception) {
-            log.warn("Purging the message store failed; retrying in {}: {}", interval, e.toString())
+            log.warn("Purging the message store failed; retrying in {}: {}", DurationText.of(interval), e.toString())
         }
     }
 

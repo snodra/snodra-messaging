@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.events
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.eventstore.EventHeaders
 import com.damoreira.snodra.messaging.eventstore.EventStore
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
@@ -62,7 +63,7 @@ class OutboxPublisher(
 
     init {
         require(maxAttempts >= 1) { "maxAttempts must be >= 1" }
-        require(lease > SEND_TIMEOUT) { "lease must be longer than a send ($SEND_TIMEOUT), was $lease" }
+        require(lease > SEND_TIMEOUT) { "lease must be longer than a send (${DurationText.of(SEND_TIMEOUT)}), was ${DurationText.of(lease)}" }
     }
 
     @Volatile private var running = false
@@ -120,7 +121,7 @@ class OutboxPublisher(
 
     /** What a failed send says: the event store's message, or the timeout. */
     private fun describe(e: Exception): String = when (e) {
-        is TimeoutCancellationException -> "no answer from the event store within $SEND_TIMEOUT"
+        is TimeoutCancellationException -> "no answer from the event store within ${DurationText.of(SEND_TIMEOUT)}"
         is EventStoreException -> e.message ?: e::class.java.simpleName
         else -> "${e::class.java.name}: ${e.message}"
     }

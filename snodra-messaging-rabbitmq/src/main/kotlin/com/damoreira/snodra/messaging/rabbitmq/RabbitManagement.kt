@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.rabbitmq
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
 import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
@@ -99,7 +100,7 @@ internal class RabbitManagement(settings: RabbitManagementSettings, streamUser: 
             pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             pending.cancel(true)
-            throw failed("$path: no whole answer within $timeout")
+            throw failed("$path: no whole answer within ${DurationText.of(timeout)}")
         } catch (e: InterruptedException) {
             pending.cancel(true)
             Thread.currentThread().interrupt()

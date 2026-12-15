@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.test
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.api.Event
 import com.damoreira.snodra.messaging.codec.JsonCodec
 import com.damoreira.snodra.messaging.codec.MessageTypeResolver
@@ -92,7 +93,7 @@ class InMemoryEvents(
         while (true) {
             val seen = read()
             if (done(seen)) return seen
-            if (System.nanoTime() > deadline) throw AssertionError("$what within $timeout; saw $seen")
+            if (System.nanoTime() > deadline) throw AssertionError("$what within ${DurationText.of(timeout)}; saw $seen")
             Thread.sleep(POLL_MS)
         }
     }

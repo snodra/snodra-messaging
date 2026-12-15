@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.kafka
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.eventstore.Capability
 import com.damoreira.snodra.messaging.eventstore.EventStore
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
@@ -156,8 +157,8 @@ data class KafkaEventStoreSettings(
 ) {
     init {
         require(bootstrapServers.isNotBlank()) { "snodra.messaging.kafka.bootstrap-servers must not be blank" }
-        require(adminTimeout > Duration.ZERO) { "the Kafka admin timeout must be positive, was $adminTimeout" }
-        require(statusRefresh > Duration.ZERO) { "the Kafka status refresh must be positive, was $statusRefresh" }
+        require(adminTimeout > Duration.ZERO) { "the Kafka admin timeout must be positive, was ${DurationText.of(adminTimeout)}" }
+        require(statusRefresh > Duration.ZERO) { "the Kafka status refresh must be positive, was ${DurationText.of(statusRefresh)}" }
         require(maxPollRecords >= 1) { "the Kafka max poll records must be at least 1, was $maxPollRecords" }
     }
 

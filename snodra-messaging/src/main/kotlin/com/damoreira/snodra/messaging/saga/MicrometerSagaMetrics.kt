@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.saga
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.store.SagaStores
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
@@ -92,7 +93,7 @@ class SagaGaugeSampler(
     private var executor: ScheduledExecutorService? = null
 
     init {
-        require(!interval.isZero && !interval.isNegative) { "interval must be positive, was $interval" }
+        require(!interval.isZero && !interval.isNegative) { "interval must be positive, was ${DurationText.of(interval)}" }
     }
 
     /** One sample of both gauges. */

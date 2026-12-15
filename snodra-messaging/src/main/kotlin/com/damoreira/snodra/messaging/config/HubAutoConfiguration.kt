@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.config
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.CommandBus
 import com.damoreira.snodra.messaging.QueryBus
 import com.damoreira.snodra.messaging.codec.JsonCodec
@@ -384,7 +385,7 @@ class HubLifecycle(
                 // Subscribers are told now, not after a slow handler drained; stopping the connections writes the ends before it closes the stream.
                 subscriptions?.endAll()
                 if (!connections.awaitHandlersIdle(drainTimeout)) {
-                    log.warn("{} incoming hub request(s) still running after {}; stopping anyway", connections.inFlightHandlers.value, drainTimeout)
+                    log.warn("{} incoming hub request(s) still running after {}; stopping anyway", connections.inFlightHandlers.value, DurationText.of(drainTimeout))
                 }
                 connections.stop()
             }

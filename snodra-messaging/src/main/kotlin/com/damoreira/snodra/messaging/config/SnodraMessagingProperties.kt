@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.config
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.RetryPolicy
 import com.damoreira.snodra.messaging.deadletter.DeadLetterMode
 import com.damoreira.snodra.messaging.deadline.DeadlineSettings
@@ -153,10 +154,10 @@ data class SnodraMessagingProperties(
             require(loadFactor >= 0) { "snodra.messaging.hub.load-factor must not be negative, was $loadFactor" }
             HubTargets.parse(address) // throws IllegalArgumentException naming the key
             require(!statusInterval.isZero && !statusInterval.isNegative) {
-                "snodra.messaging.hub.status-interval must be positive, was $statusInterval"
+                "snodra.messaging.hub.status-interval must be positive, was ${DurationText.of(statusInterval)}"
             }
             require(!streamCreditTimeout.isZero && !streamCreditTimeout.isNegative) {
-                "snodra.messaging.hub.stream-credit-timeout must be positive, was $streamCreditTimeout"
+                "snodra.messaging.hub.stream-credit-timeout must be positive, was ${DurationText.of(streamCreditTimeout)}"
             }
             require(maxSubscriptions >= 1) { "snodra.messaging.hub.max-subscriptions must be >= 1, was $maxSubscriptions" }
             require(enabled || !alwaysRouteThroughHub) {
@@ -166,14 +167,14 @@ data class SnodraMessagingProperties(
             }
             // A zero back-off would make a refused service hot-loop handshakes.
             require(!reconnectBackoff.max.isZero && !reconnectBackoff.max.isNegative) {
-                "snodra.messaging.hub.reconnect-backoff.max must be positive, was ${reconnectBackoff.max}"
+                "snodra.messaging.hub.reconnect-backoff.max must be positive, was ${DurationText.of(reconnectBackoff.max)}"
             }
             require(!reconnectBackoff.min.isZero && !reconnectBackoff.min.isNegative) {
-                "snodra.messaging.hub.reconnect-backoff.min must be positive, was ${reconnectBackoff.min}"
+                "snodra.messaging.hub.reconnect-backoff.min must be positive, was ${DurationText.of(reconnectBackoff.min)}"
             }
             require(reconnectBackoff.min <= reconnectBackoff.max) {
-                "snodra.messaging.hub.reconnect-backoff.min (${reconnectBackoff.min}) must not be above " +
-                    "snodra.messaging.hub.reconnect-backoff.max (${reconnectBackoff.max})"
+                "snodra.messaging.hub.reconnect-backoff.min (${DurationText.of(reconnectBackoff.min)}) must not be above " +
+                    "snodra.messaging.hub.reconnect-backoff.max (${DurationText.of(reconnectBackoff.max)})"
             }
         }
     }
@@ -320,7 +321,7 @@ data class SnodraMessagingProperties(
         val retention: Duration = Duration.ofDays(30),
     ) {
         init {
-            require(retention >= Duration.ofSeconds(1)) { "snodra.messaging.events.dead-letter.retention must be at least 1s, was $retention" }
+            require(retention >= Duration.ofSeconds(1)) { "snodra.messaging.events.dead-letter.retention must be at least 1s, was ${DurationText.of(retention)}" }
         }
     }
 
@@ -348,7 +349,7 @@ data class SnodraMessagingProperties(
         val lease: Duration = Duration.ofMinutes(2),
     ) {
         init {
-            require(lease > OutboxPublisher.SEND_TIMEOUT) { "snodra.messaging.outbox.lease must be longer than a send (${OutboxPublisher.SEND_TIMEOUT}), was $lease" }
+            require(lease > OutboxPublisher.SEND_TIMEOUT) { "snodra.messaging.outbox.lease must be longer than a send (${DurationText.of(OutboxPublisher.SEND_TIMEOUT)}), was ${DurationText.of(lease)}" }
         }
     }
 

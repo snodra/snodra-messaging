@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.metrics
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.server.v1.ProcessorState
 import com.damoreira.snodra.messaging.events.EventConsumer
 import com.damoreira.snodra.messaging.events.ProcessorStatusSource
@@ -49,7 +50,7 @@ class EventProcessorMetrics(
     }
 
     init {
-        require(!interval.isZero && !interval.isNegative) { "interval must be positive, was $interval" }
+        require(!interval.isZero && !interval.isNegative) { "interval must be positive, was ${DurationText.of(interval)}" }
     }
 
     /** One sample of every gauge. */

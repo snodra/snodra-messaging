@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.deadline
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.saga.DeadlineDocument
 import com.damoreira.snodra.messaging.saga.NoopSagaMetrics
 import com.damoreira.snodra.messaging.saga.SagaMetrics
@@ -23,8 +24,8 @@ data class DeadlineSettings(
     val batchSize: Int = 100,
 ) {
     init {
-        require(!pollInterval.isZero && !pollInterval.isNegative) { "pollInterval must be positive, was $pollInterval" }
-        require(!lease.isZero && !lease.isNegative) { "lease must be positive, was $lease" }
+        require(!pollInterval.isZero && !pollInterval.isNegative) { "pollInterval must be positive, was ${DurationText.of(pollInterval)}" }
+        require(!lease.isZero && !lease.isNegative) { "lease must be positive, was ${DurationText.of(lease)}" }
         require(batchSize >= 1) { "batchSize must be >= 1, was $batchSize" }
     }
 }

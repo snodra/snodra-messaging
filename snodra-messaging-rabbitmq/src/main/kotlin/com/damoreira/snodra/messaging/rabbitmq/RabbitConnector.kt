@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.rabbitmq
 
+import com.damoreira.snodra.messaging.DurationText
 import com.rabbitmq.stream.Constants
 import com.rabbitmq.stream.impl.Client
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
@@ -169,7 +170,7 @@ internal open class RabbitConnector(private val settings: RabbitEventStoreSettin
             while (true) {
                 if (storedOffset(control, reference, stream) == offset) return
                 if (System.nanoTime() > deadline) {
-                    throw EventStoreException.Failed("rabbitmq: the offset $offset of $reference on $stream was not read back within $wait")
+                    throw EventStoreException.Failed("rabbitmq: the offset $offset of $reference on $stream was not read back within ${DurationText.of(wait)}")
                 }
                 Thread.sleep(20)
             }

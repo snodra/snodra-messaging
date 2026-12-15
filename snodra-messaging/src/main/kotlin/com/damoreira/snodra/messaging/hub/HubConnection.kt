@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.hub
 
+import com.damoreira.snodra.messaging.DurationText
 import com.google.protobuf.ByteString
 import com.damoreira.snodra.server.v1.Cancel
 import com.damoreira.snodra.server.v1.Credentials
@@ -506,7 +507,7 @@ class HubConnection(
             true
         } == true
         if (!drained) {
-            log.warn("{} request(s) still in flight on the hub stream to {} after {}; rolling it over anyway", pending.values.count { it !is Pending.Multi || it.boundedByDeadline } + inFlight.value, target, drainTimeout)
+            log.warn("{} request(s) still in flight on the hub stream to {} after {}; rolling it over anyway", pending.values.count { it !is Pending.Multi || it.boundedByDeadline } + inFlight.value, target, DurationText.of(drainTimeout))
         }
         onDrained() // the work is done: from here on this stream takes nothing new
         synchronized(lock) {
@@ -858,7 +859,7 @@ class HubConnection(
         if (!awaitStream && current?.ack == null) throw HubUnavailableException("hub $target not connected")
         if (!connectedState.value) {
             withTimeoutOrNull(wait.toMillis()) { connectedState.first { it } }
-                ?: throw HubUnavailableException("hub not connected within $wait")
+                ?: throw HubUnavailableException("hub not connected within ${DurationText.of(wait)}")
         }
         val stream = current ?: throw HubUnavailableException("hub not connected")
         if (stream.ack == null) throw HubUnavailableException("hub not connected")
@@ -1036,9 +1037,9 @@ class HubConnection(
                 val message = describe(status)
                 if (message != lastLoggedRejection) {
                     lastLoggedRejection = message
-                    log.error(text, serviceName, instanceId, noToken.message, target, retry)
+                    log.error(text, serviceName, instanceId, noToken.message, target, DurationText.of(retry))
                 } else {
-                    log.debug(text, serviceName, instanceId, noToken.message, target, retry)
+                    log.debug(text, serviceName, instanceId, noToken.message, target, DurationText.of(retry))
                 }
                 retry
             } else if (reachedHandshake && settings.clientCertificate != null && status.code == Status.Code.UNAUTHENTICATED &&
@@ -1060,9 +1061,9 @@ class HubConnection(
                 val message = describe(status)
                 if (message != lastLoggedRejection) {
                     lastLoggedRejection = message
-                    log.error(text, serviceName, instanceId, status.code.name, status.description, retry)
+                    log.error(text, serviceName, instanceId, status.code.name, status.description, DurationText.of(retry))
                 } else {
-                    log.debug(text, serviceName, instanceId, status.code.name, status.description, retry)
+                    log.debug(text, serviceName, instanceId, status.code.name, status.description, DurationText.of(retry))
                 }
                 retry
             } else {
@@ -1073,8 +1074,8 @@ class HubConnection(
                 // (the first attempt may have been a refusal because the hub was still starting); DEBUG otherwise.
                 val firstHint = hint.isNotEmpty() && !hintLogged
                 if (hint.isNotEmpty()) hintLogged = true
-                if (failures == 1 || firstHint) log.warn(text, serviceName, instanceId, describe(status), hint, retry)
-                else log.debug(text, serviceName, instanceId, describe(status), hint, retry)
+                if (failures == 1 || firstHint) log.warn(text, serviceName, instanceId, describe(status), hint, DurationText.of(retry))
+                else log.debug(text, serviceName, instanceId, describe(status), hint, DurationText.of(retry))
                 backoff = ReconnectBackoff.next(backoff, settings.backoffMax)
                 retry
             }
@@ -1091,14 +1092,14 @@ class HubConnection(
             // The ack sets the interval: the first tick waits for the handshake. A hub that does not acknowledge the
             // registration in time fails the stream (throwing here ends it like any failure).
             withTimeoutOrNull(settings.handshakeTimeout.toMillis()) { stream.handshakeReached.await() }
-                ?: throw HandshakeTimeoutException("registration not confirmed in time: no RegisterAck within ${settings.handshakeTimeout.toMillis()} ms")
+                ?: throw HandshakeTimeoutException("registration not confirmed in time: no RegisterAck within ${DurationText.of(settings.handshakeTimeout)}")
             while (true) {
                 val interval = stream.heartbeatIntervalMs
                 delay(interval)
                 // The silent-hub check, on the tick and before its heartbeat (see hubSilent). Throwing fails this coroutineScope, which
                 // cancels the collector and ends the stream like any failure.
                 stream.silentFor(interval)?.let { ms ->
-                    throw HeartbeatTimeoutException("no heartbeat echo from the hub for $ms ms ($SILENT_HEARTBEATS heartbeats unanswered)")
+                    throw HeartbeatTimeoutException("no heartbeat echo from the hub for ${DurationText.ofMillis(ms)} ($SILENT_HEARTBEATS heartbeats unanswered)")
                 }
                 heartbeat(stream)
                 if (settings.tokenProvider == null) refreshCredentials(stream) // a rotated token file reaches the hub without a reconnect
@@ -1270,7 +1271,7 @@ class HubConnection(
             if (first) {
                 connectedState.value = true
                 rejection.value = null
-                log.info("Connected to hub {} as {} ({}): heartbeat every {} ms", ack.hubId, serviceName, instanceId, stream.heartbeatIntervalMs)
+                log.info("Connected to hub {} as {} ({}): heartbeat every {}", ack.hubId, serviceName, instanceId, DurationText.ofMillis(stream.heartbeatIntervalMs))
             }
         }
         if (!first) return
@@ -1558,7 +1559,7 @@ class HubConnection(
      * cancellation, so the handler's flow and the invoker let it through as they do a hub `Cancel` (anything else
      * would come back as the handler's own `HANDLER_ERROR`).
      */
-    private class NoCreditException(timeoutMs: Long) : CancellationException("no credit within $timeoutMs ms")
+    private class NoCreditException(timeoutMs: Long) : CancellationException("no credit within ${DurationText.ofMillis(timeoutMs)}")
 
     private companion object {
         /** How long [stop] waits for the hub to finish a stream it half-closed. */

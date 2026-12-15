@@ -884,7 +884,7 @@ class InProcessHubTest {
         assertEquals(1L, sender.next().part.seq)
         val overdue = sender.next().end
         assertEquals(ErrorCode.CANCELLED, overdue.error.code)
-        assertEquals("max subscription duration (800 ms) exceeded", overdue.error.message)
+        assertEquals("max subscription duration (800ms) exceeded", overdue.error.message)
         assertTrue(a.next().cancel.reason.startsWith("max subscription duration"))
         assertTrue(b.next().cancel.reason.startsWith("max subscription duration"))
     }

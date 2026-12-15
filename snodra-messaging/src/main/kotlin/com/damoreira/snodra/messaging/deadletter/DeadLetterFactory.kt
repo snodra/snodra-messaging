@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.deadletter
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.eventstore.Delivery
 import com.damoreira.snodra.messaging.store.DeadLetterStore
 import java.nio.ByteBuffer
@@ -16,7 +17,7 @@ import java.time.Duration
  */
 class DeadLetterFactory(private val retention: Duration, private val clock: Clock = Clock.systemUTC()) {
     init {
-        require(retention >= Duration.ofSeconds(1)) { "dead-letter retention must be at least 1s, was $retention" }
+        require(retention >= Duration.ofSeconds(1)) { "dead-letter retention must be at least 1s, was ${DurationText.of(retention)}" }
     }
 
     /** The letter of [record], read from [source], in [processor]; [replay]: parked while the processor replays it. */

@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.rabbitmq
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
 import com.damoreira.snodra.messaging.eventstore.ReplayRange
 import com.damoreira.snodra.messaging.eventstore.ResetTarget
@@ -103,7 +104,7 @@ internal class RabbitSubscriptionAdmin(
             runInterruptible(Dispatchers.IO) { RabbitReads(connector).use(block) }
         }
     } catch (e: TimeoutCancellationException) {
-        throw EventStoreException.Failed("rabbitmq: the reset side of ${spec.name} took over $CALL_BUDGET")
+        throw EventStoreException.Failed("rabbitmq: the reset side of ${spec.name} took over ${DurationText.of(CALL_BUDGET)}")
     }
 
     private companion object {

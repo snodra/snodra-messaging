@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.external
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.InvalidMessageException
 import com.damoreira.snodra.messaging.MessageContext
 import com.damoreira.snodra.messaging.codec.JsonCodec
@@ -130,7 +131,7 @@ class ExternalSources(
                     subscribe = { provider.subscribe() },
                     read = { sub -> readSubscription(name, provider, translator, sub) },
                     failed = { e, wait ->
-                        log.warn("External source {}: the subscription {} failed, subscribing again in {}: {}", name, provider.subscription, wait, e.toString())
+                        log.warn("External source {}: the subscription {} failed, subscribing again in {}: {}", name, provider.subscription, DurationText.of(wait), e.toString())
                     },
                 )
             }

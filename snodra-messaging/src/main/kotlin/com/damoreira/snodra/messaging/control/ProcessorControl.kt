@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.control
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.server.v1.ControlOk
 import com.damoreira.snodra.server.v1.ControlRefusal
 import com.damoreira.snodra.server.v1.ControlRefused
@@ -312,7 +313,7 @@ class ProcessorControl(
 
     /** Null when [held]'s lease was extended now and the execute is within [executeLeaseLimit] ([until]); else why not. */
     private fun leaseLost(slot: Slot, held: Held, until: Long): String? {
-        if (System.nanoTime() - until >= 0) return "lease lost: the reset ran longer than ${executeLeaseLimit.toSeconds()} s"
+        if (System.nanoTime() - until >= 0) return "lease lost: the reset ran longer than ${DurationText.of(executeLeaseLimit)}"
         val renewed = try {
             runBlocking { store.renew(slot.consumer.processor, held.id, held.lease) }
         } catch (e: Exception) {

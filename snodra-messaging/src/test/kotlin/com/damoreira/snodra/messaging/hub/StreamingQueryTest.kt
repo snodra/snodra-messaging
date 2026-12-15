@@ -262,7 +262,7 @@ class StreamingQueryTest {
         assertEquals("s1", end.requestId)
         assertEquals(2, end.parts)
         assertEquals(ErrorCode.TIMEOUT, end.error.code)
-        assertEquals("no credit within 300 ms", end.error.message)
+        assertEquals("no credit within 300ms", end.error.message)
         assertEquals("cancelled", withTimeout(2_000) { state.ended.await() }) // the flow sees it as it sees a hub Cancel
         assertEquals(2, state.emitted.get())
         awaitUntil { conn.inFlightHandlers.value == 0 }

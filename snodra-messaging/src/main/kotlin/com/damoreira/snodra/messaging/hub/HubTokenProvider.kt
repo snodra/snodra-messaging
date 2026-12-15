@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.hub
 
+import com.damoreira.snodra.messaging.DurationText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -156,9 +157,9 @@ class HubTokenProvider(
                 val text = "Renewing the hub access token failed ({}); keeping the current one, retrying in {}"
                 if (e.message != lastLogged) {
                     lastLogged = e.message
-                    log.warn(text, e.message, retry)
+                    log.warn(text, e.message, DurationText.of(retry))
                 } else {
-                    log.debug(text, e.message, retry)
+                    log.debug(text, e.message, DurationText.of(retry))
                 }
                 backoff = ReconnectBackoff.next(backoff, retryMax)
                 delay(retry.toMillis().coerceAtLeast(1))

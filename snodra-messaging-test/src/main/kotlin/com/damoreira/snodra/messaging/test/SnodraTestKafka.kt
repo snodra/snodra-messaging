@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.test
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.codec.JsonCodec
 import com.damoreira.snodra.messaging.codec.MessageTypeResolver
 import org.apache.kafka.clients.consumer.ConsumerConfig
@@ -41,7 +42,7 @@ class SnodraTestKafka(
                 }
             }
         }
-        throw AssertionError("No $typeName matching predicate on '$topic' within $timeout; saw: $seen")
+        throw AssertionError("No $typeName matching predicate on '$topic' within ${DurationText.ofMillis(timeout.inWholeMilliseconds)}; saw: $seen")
     }
 
     inline fun <reified T : Any> awaitEvent(

@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.test
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.MessageContext
 import com.damoreira.snodra.messaging.RetryPolicy
 import com.damoreira.snodra.messaging.api.Command
@@ -135,7 +136,7 @@ class SagaTestFixture<S : Any>(type: KClass<S>, vararg beans: Any, typePrefix: S
 
     /** Advances the clock by [duration], firing the deadlines that fall due on the way, each at its due time. */
     fun whenTimeElapses(duration: Duration): SagaTestFixture<S> {
-        require(!duration.isNegative) { "Time cannot elapse backwards: $duration" }
+        require(!duration.isNegative) { "Time cannot elapse backwards: ${DurationText.of(duration)}" }
         val target = clock.now.plus(duration)
         var fired = 0
         while (true) {

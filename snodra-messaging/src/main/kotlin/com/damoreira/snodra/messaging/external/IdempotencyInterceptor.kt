@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.external
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.MessageContext
 import com.damoreira.snodra.messaging.codec.JsonCodec
 import com.damoreira.snodra.messaging.handler.HandlerMethod
@@ -20,7 +21,7 @@ import kotlin.coroutines.cancellation.CancellationException
 /** Settings of `external_calls` (`snodra.messaging.external.calls.*`): how long an `IN_PROGRESS` call may take before its outcome counts as unknown. */
 data class ExternalCallSettings(val lease: Duration = Duration.ofMinutes(5)) {
     init {
-        require(!lease.isZero && !lease.isNegative) { "lease must be positive, was $lease" }
+        require(!lease.isZero && !lease.isNegative) { "lease must be positive, was ${DurationText.of(lease)}" }
     }
 }
 

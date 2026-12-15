@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.test.eventstore
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.eventstore.Capability
 import com.damoreira.snodra.messaging.eventstore.Delivery
 import com.damoreira.snodra.messaging.eventstore.EventHeaders
@@ -234,7 +235,7 @@ abstract class EventStoreConformanceTest {
                 if (System.nanoTime() > deadline) {
                     fail<Unit>(
                         "instance ${readers.size} of ${segments + 1} (assigned ${readers.map { it.assigned }}): its first assignment, " +
-                            "possibly empty, within ${within.seconds} s of joining",
+                            "possibly empty, within ${DurationText.of(within)} of joining",
                     )
                 }
                 pumpAll(readers)
@@ -424,7 +425,7 @@ abstract class EventStoreConformanceTest {
         val admin = events.admin(spec)
         var deadline = System.nanoTime() + wait.toNanos()
         while (bounded("admin members") { admin.members() }.isEmpty()) {
-            if (System.nanoTime() > deadline) fail<Unit>("the reading instance is a member within ${wait.seconds} s")
+            if (System.nanoTime() > deadline) fail<Unit>("the reading instance is a member within ${DurationText.of(wait)}")
             first.pump(SLICE_MS)
         }
         val planned = bounded("admin plan Earliest") { admin.plan(ResetTarget.Earliest) }
@@ -529,7 +530,7 @@ abstract class EventStoreConformanceTest {
         // committed it counts from the subscription's position, which the unacknowledged deliveries below move too).
         var deadline = System.nanoTime() + wait.toNanos()
         while (!reader.assigned.all { segment -> reader.seen.any { it.segment == segment } }) {
-            if (System.nanoTime() > deadline) fail<Unit>("an acknowledged event on every assigned segment within ${wait.seconds} s")
+            if (System.nanoTime() > deadline) fail<Unit>("an acknowledged event on every assigned segment within ${DurationText.of(wait)}")
             val primed = (0 until 10).map { event(source, fresh("key")) }
             publishAll(events, primed)
             reader.until("the priming events delivered") { it.hasAll(ids(primed)) }
@@ -540,7 +541,7 @@ abstract class EventStoreConformanceTest {
             val delivered = reader.seen.size
             reader.pump(QUIET_MS)
             if (reader.seen.size == delivered && reader.knownLag() == 0L) break
-            if (System.nanoTime() > deadline) fail<Unit>("the source drained within ${wait.seconds} s")
+            if (System.nanoTime() > deadline) fail<Unit>("the source drained within ${DurationText.of(wait)}")
         }
         assertEquals(
             reader.assigned.sortedWith(SegmentOrder), reader.subscription.segments().map { it.segment },
@@ -609,7 +610,7 @@ abstract class EventStoreConformanceTest {
         val outcome = withTimeoutOrNull(wait.toMillis()) { Result.success(running.await()) }
         if (outcome != null) return outcome.getOrThrow()
         running.cancel()
-        fail<Nothing>("check `$check`: $step: no answer within ${wait.seconds} s")
+        fail<Nothing>("check `$check`: $step: no answer within ${DurationText.of(wait)}")
     }
 
     /** Reads both until [done], at most a minute. */
@@ -617,7 +618,7 @@ abstract class EventStoreConformanceTest {
         val deadline = System.nanoTime() + wait.toNanos()
         while (!done(a, b)) {
             if (System.nanoTime() > deadline) {
-                fail<Unit>("$what within ${wait.seconds} s (assigned ${a.assigned} and ${b.assigned}, ${a.seen.size} and ${b.seen.size} deliveries)")
+                fail<Unit>("$what within ${DurationText.of(wait)} (assigned ${a.assigned} and ${b.assigned}, ${a.seen.size} and ${b.seen.size} deliveries)")
             }
             coroutineScope {
                 launch { a.pump(SLICE_MS) }
@@ -631,7 +632,7 @@ abstract class EventStoreConformanceTest {
         val deadline = System.nanoTime() + wait.toNanos()
         do {
             if (System.nanoTime() > deadline) {
-                fail<Unit>("$what within ${wait.seconds} s (assigned ${readers.map { it.assigned }}, revocations ${readers.map { it.revocations }})")
+                fail<Unit>("$what within ${DurationText.of(wait)} (assigned ${readers.map { it.assigned }}, revocations ${readers.map { it.revocations }})")
             }
             pumpAll(readers)
         } while (!done())
@@ -782,7 +783,7 @@ abstract class EventStoreConformanceTest {
         suspend fun until(what: String, done: (Reader) -> Boolean) {
             val deadline = System.nanoTime() + wait.toNanos()
             while (!done(this)) {
-                if (System.nanoTime() > deadline) fail<Unit>("$name: $what within ${wait.seconds} s (assigned $assigned, ${seen.size} deliveries)")
+                if (System.nanoTime() > deadline) fail<Unit>("$name: $what within ${DurationText.of(wait)} (assigned $assigned, ${seen.size} deliveries)")
                 pump(SLICE_MS)
             }
         }

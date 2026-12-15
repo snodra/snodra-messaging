@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.test
 
+import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.codec.MessageContracts
 import com.google.protobuf.ByteString
 import com.damoreira.snodra.server.v1.Cancel
@@ -1046,7 +1047,7 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
                     handler.queue.removeIf { it.request.id == req.id } // a queued request keeps its own deadline
                     pending.remove(req.id)
                 }
-                expired?.sender?.fail(req.id, ErrorCode.TIMEOUT, "no reply for ${req.type} within ${timeout.toMillis()} ms")
+                expired?.sender?.fail(req.id, ErrorCode.TIMEOUT, "no reply for ${req.type} within ${DurationText.of(timeout)}")
             }
             if (handler.permits <= 0) {
                 if (handler.queue.size >= queueCapacity) {
@@ -1204,7 +1205,7 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
             val max = maxStreamDuration
             stream.duration = scope.launch {
                 delay(max.toMillis())
-                val text = "max stream duration (${max.toMillis()} ms) exceeded"
+                val text = "max stream duration (${DurationText.of(max)}) exceeded"
                 synchronized(lock) { closeStream(stream, error(stream.id, ErrorCode.CANCELLED, text), cancel = text) }
             }
             armIdle(stream)
@@ -1236,7 +1237,7 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
             delay(stream.timeout.toMillis())
             if (!emitTimeouts) return@launch
             synchronized(lock) {
-                closeStream(stream, error(stream.id, ErrorCode.TIMEOUT, "no part for ${stream.id} within ${stream.timeout.toMillis()} ms"), cancel = "idle timeout")
+                closeStream(stream, error(stream.id, ErrorCode.TIMEOUT, "no part for ${stream.id} within ${DurationText.of(stream.timeout)}"), cancel = "idle timeout")
             }
         }
     }
@@ -1468,7 +1469,7 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
             if (!maxDuration.isZero && !maxDuration.isNegative) {
                 sub.duration = scope.launch {
                     delay(maxDuration.toMillis())
-                    val text = "max subscription duration (${maxDuration.toMillis()} ms) exceeded"
+                    val text = "max subscription duration (${DurationText.of(maxDuration)}) exceeded"
                     synchronized(lock) { closeSubscription(sub, error(sub.id, ErrorCode.CANCELLED, text), cancel = text) }
                 }
             }
@@ -1488,7 +1489,7 @@ class InProcessHub(val name: String = "snodra-server-" + UUID.randomUUID()) : Au
                 synchronized(lock) {
                     if (pending.remove(initialId) == null) return@synchronized
                     handler.queue.removeIf { it.request.id == initialId }
-                    closeSubscription(sub, error(sub.id, ErrorCode.TIMEOUT, "no reply for ${req.type} within ${timeout.toMillis()} ms"), cancel = "initial result failed")
+                    closeSubscription(sub, error(sub.id, ErrorCode.TIMEOUT, "no reply for ${req.type} within ${DurationText.of(timeout)}"), cancel = "initial result failed")
                 }
             }
             pending[initialId] = Pending(sender, handler, timer, subscription = sub)

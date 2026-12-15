@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.hub
 
+import com.damoreira.snodra.messaging.DurationText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -153,7 +154,7 @@ class TokenEndpoint(private val oauth2: HubOAuth2, private val clock: Clock = Cl
         val response = try {
             withTimeoutOrNull(TIMEOUT.toMillis()) {
                 http.sendAsync(request, HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofByteArray(), MAX_BODY)).await()
-            } ?: throw HubTokenException(TokenFetchResult.IO_ERROR, "no answer from ${oauth2.tokenUri.host} within ${TIMEOUT.seconds} s")
+            } ?: throw HubTokenException(TokenFetchResult.IO_ERROR, "no answer from ${oauth2.tokenUri.host} within ${DurationText.of(TIMEOUT)}")
         } catch (e: CancellationException) {
             throw e
         } catch (e: HubTokenException) {
@@ -197,7 +198,7 @@ class TokenEndpoint(private val oauth2: HubOAuth2, private val clock: Clock = Cl
         val expiresIn = json.get("expires_in")
         val lifetime = when {
             expiresIn == null || expiresIn.isNull -> {
-                if (expiresInWarned.compareAndSet(false, true)) log.warn("The token endpoint {} sent no expires_in: assuming {} s", oauth2.tokenUri.host, DEFAULT_LIFETIME.seconds)
+                if (expiresInWarned.compareAndSet(false, true)) log.warn("The token endpoint {} sent no expires_in: assuming {}", oauth2.tokenUri.host, DurationText.of(DEFAULT_LIFETIME))
                 DEFAULT_LIFETIME
             }
             // Any number the endpoint sends: one beyond the cap (even past Long) is the cap, never an overflow later on.
