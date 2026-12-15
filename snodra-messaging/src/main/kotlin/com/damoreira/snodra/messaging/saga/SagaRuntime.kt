@@ -446,7 +446,7 @@ class SagaRuntime(
     private fun contextOf(failure: SagaFailureDocument) = MessageContext(
         messageId = failure.eventId,
         type = failure.eventType,
-        correlationId = failure.headers["correlationId"] ?: failure.eventId,
+        correlationId = failure.headers["correlationId"]?.takeIf { it.isNotEmpty() } ?: failure.eventId,
         userId = failure.headers["userId"]?.takeIf { it.isNotBlank() },
         roles = emptySet(),
         authorization = null,

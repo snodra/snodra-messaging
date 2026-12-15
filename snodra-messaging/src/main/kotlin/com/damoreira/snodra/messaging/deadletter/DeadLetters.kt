@@ -133,7 +133,7 @@ class DeadLetters(
         val ctx = MessageContext(
             messageId = dedupeId,
             type = type,
-            correlationId = letter.headers[EventHeaders.CORRELATION_ID] ?: dedupeId,
+            correlationId = letter.headers[EventHeaders.CORRELATION_ID]?.takeIf { it.isNotEmpty() } ?: dedupeId,
             userId = letter.headers[EventHeaders.USER_ID]?.takeIf { it.isNotBlank() },
             roles = emptySet(),
             authorization = null,

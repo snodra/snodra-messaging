@@ -27,9 +27,9 @@ class CorrelationContext(val correlationId: String, val traceparent: String? = n
 
         private val traceparents = ThreadLocal<String?>()
 
-        /** The id to put on an outgoing message: [context]'s [CorrelationContext], else the MDC value, else a fresh UUID. */
+        /** The id to put on an outgoing message: [context]'s [CorrelationContext], else the MDC value, else a fresh UUID; an empty one is none. */
         fun resolve(context: CoroutineContext?): String =
-            context?.get(Key)?.correlationId ?: MDC.get(MDC_KEY)?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            context?.get(Key)?.correlationId?.takeIf { it.isNotEmpty() } ?: MDC.get(MDC_KEY)?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
 
         /** The handled message's `traceparent`: [context]'s [CorrelationContext]'s, else the one running on this thread, else null. */
         fun currentTraceparent(context: CoroutineContext? = null): String? =

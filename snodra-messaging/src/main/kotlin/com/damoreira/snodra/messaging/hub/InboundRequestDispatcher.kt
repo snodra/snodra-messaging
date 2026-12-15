@@ -125,7 +125,7 @@ class InboundRequestDispatcher(
         val ctx = MessageContext(
             messageId = req.id,
             type = req.type,
-            correlationId = headers["correlationId"] ?: req.id,
+            correlationId = headers["correlationId"]?.takeIf { it.isNotEmpty() } ?: req.id,
             userId = identity?.userId,
             roles = identity?.roles ?: emptySet(),
             authorization = authorization,

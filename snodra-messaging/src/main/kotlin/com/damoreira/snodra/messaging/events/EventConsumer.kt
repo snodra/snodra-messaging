@@ -401,7 +401,7 @@ class EventConsumer(
         val ctx = MessageContext(
             messageId = id,
             type = type,
-            correlationId = headers[EventHeaders.CORRELATION_ID] ?: id,
+            correlationId = headers[EventHeaders.CORRELATION_ID]?.takeIf { it.isNotEmpty() } ?: id,
             userId = headers[EventHeaders.USER_ID]?.takeIf { it.isNotBlank() },
             roles = emptySet(),
             authorization = null,

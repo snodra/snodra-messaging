@@ -218,7 +218,7 @@ class SagaDispatchRelay(
         "the stored $header '${entry.headers[header]}' is not a version (a positive integer up to ${Int.MAX_VALUE}); the entry is not sent, as another version could reach a handler of another shape"
 
     private fun sendCommand(entry: SagaDispatchDocument): Boolean {
-        val correlationId = entry.headers[DISPATCH_CORRELATION_HEADER] ?: entry.id
+        val correlationId = entry.headers[DISPATCH_CORRELATION_HEADER]?.takeIf { it.isNotEmpty() } ?: entry.id
         val traceparent = entry.headers[DISPATCH_TRACEPARENT_HEADER]
         val headers = entry.headers.filterKeys { it != DISPATCH_CORRELATION_HEADER && it != DISPATCH_TRACEPARENT_HEADER && it !in DISPATCH_VERSION_HEADERS } +
             mapOf("idempotency-key" to entry.id, "saga-id" to entry.sagaId)
@@ -327,7 +327,7 @@ class SagaDispatchRelay(
         val reason = entry.failureReason ?: return clearNotice(entry)
         val failed = SagaCommandFailed(entry.sagaId, entry.type, entry.id, reason, entry.failureMessage.orEmpty())
         val type = typeResolver.typeNameOf(SagaCommandFailed::class)
-        val correlationId = entry.headers[DISPATCH_CORRELATION_HEADER] ?: entry.id
+        val correlationId = entry.headers[DISPATCH_CORRELATION_HEADER]?.takeIf { it.isNotEmpty() } ?: entry.id
         val dedupeId = "failed:${entry.id}"
         val ctx = MessageContext(
             messageId = dedupeId, type = type, correlationId = correlationId, userId = null, roles = emptySet(), authorization = null,
