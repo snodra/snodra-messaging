@@ -126,6 +126,18 @@ class JsonCodec(val mapper: JsonMapper = defaultMapper()) {
                 @Suppress("UNCHECKED_CAST")
                 addDeserializer(type as Class<Boolean>, StrictBoolean(type))
             }
+            addDeserializer(ULong::class.java, StrictInteger(ULong::class.java, BigInteger.ZERO, BigInteger.ONE.shiftLeft(64) - BigInteger.ONE) { it.toLong().toULong() })
+            addDeserializer(UInt::class.java, StrictInteger(UInt::class.java, BigInteger.ZERO, BigInteger.valueOf(UInt.MAX_VALUE.toLong())) { it.toLong().toUInt() })
+            addDeserializer(UShort::class.java, StrictInteger(UShort::class.java, BigInteger.ZERO, BigInteger.valueOf(UShort.MAX_VALUE.toLong())) { it.toInt().toUShort() })
+            addDeserializer(UByte::class.java, StrictInteger(UByte::class.java, BigInteger.ZERO, BigInteger.valueOf(UByte.MAX_VALUE.toLong())) { it.toInt().toUByte() })
+            addDeserializer(LongArray::class.java, StrictArray(LongArray::class.java, ::LongArray) { p, c -> strictLong(p, c, Long.MIN_VALUE, Long.MAX_VALUE) }.of { it.toLongArray() })
+            addDeserializer(IntArray::class.java, StrictArray(IntArray::class.java, ::IntArray) { p, c -> strictLong(p, c, Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt() }.of { it.toIntArray() })
+            addDeserializer(ShortArray::class.java, StrictArray(ShortArray::class.java, ::ShortArray) { p, c -> strictLong(p, c, Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong()).toShort() }.of { it.toShortArray() })
+            addDeserializer(DoubleArray::class.java, StrictArray(DoubleArray::class.java, ::DoubleArray) { p, c -> strictDouble(p, c, Double::class.java) }.of { it.toDoubleArray() })
+            addDeserializer(FloatArray::class.java, StrictArray(FloatArray::class.java, ::FloatArray) { p, c -> strictDouble(p, c, Float::class.java).toFloat().also { f -> if (!f.isFinite()) c.reportInputMismatch<Unit>(Float::class.java, "%s is outside the range of Float", p.string) } }.of { it.toFloatArray() })
+            addDeserializer(BooleanArray::class.java, StrictArray(BooleanArray::class.java, ::BooleanArray) { p, c -> strictBoolean(p, c) }.of { it.toBooleanArray() })
+            addSerializer(DoubleArray::class.java, FiniteDoubles)
+            addSerializer(FloatArray::class.java, FiniteFloats)
             addDeserializer(String::class.java, StrictString)
             addDeserializer(ByteArray::class.java, StrictBytes)
             textOnly(Instant::class.java, InstantDeserializer.INSTANT)
@@ -174,6 +186,63 @@ private fun wholeNumber(p: JsonParser, ctxt: DeserializationContext, type: Class
         }
     }
     else -> ctxt.handleUnexpectedToken(type, p) as BigInteger
+}
+
+/** A whole JSON number in `[min, max]` as a Long; anything else (a fraction, a string, null) is a decoding failure. */
+private fun strictLong(p: JsonParser, ctxt: DeserializationContext, min: Long, max: Long): Long {
+    val value = wholeNumber(p, ctxt, Long::class.java)
+    if (value < BigInteger.valueOf(min) || value > BigInteger.valueOf(max)) ctxt.reportInputMismatch<Unit>(Long::class.java, "%s is out of range", value)
+    return value.toLong()
+}
+
+/** A finite JSON number (an integer one included); never a string, never null. */
+private fun strictDouble(p: JsonParser, ctxt: DeserializationContext, type: Class<*>): Double {
+    if (p.currentToken() != JsonToken.VALUE_NUMBER_INT && p.currentToken() != JsonToken.VALUE_NUMBER_FLOAT) return ctxt.handleUnexpectedToken(type, p) as Double
+    val value = p.doubleValue
+    if (!value.isFinite()) ctxt.reportInputMismatch<Unit>(type, "%s is outside the range of %s", p.string, type.simpleName)
+    return value
+}
+
+private fun strictBoolean(p: JsonParser, ctxt: DeserializationContext): Boolean = when (p.currentToken()) {
+    JsonToken.VALUE_TRUE -> true
+    JsonToken.VALUE_FALSE -> false
+    else -> ctxt.handleUnexpectedToken(Boolean::class.java, p) as Boolean
+}
+
+/** A JSON array whose every item [item] reads strictly (no null item, no single value taken as an array). */
+private class StrictArray<T : Any, E>(type: Class<T>, @Suppress("unused") private val empty: (Int) -> T, private val item: (JsonParser, DeserializationContext) -> E) :
+    StdDeserializer<T>(type) {
+    private var build: (List<E>) -> T = { error("no builder") }
+
+    fun of(build: (List<E>) -> T): StrictArray<T, E> = apply { this.build = build }
+
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): T {
+        if (p.currentToken() != JsonToken.START_ARRAY) {
+            @Suppress("UNCHECKED_CAST")
+            return ctxt.handleUnexpectedToken(handledType(), p) as T
+        }
+        val items = ArrayList<E>()
+        while (p.nextToken() != JsonToken.END_ARRAY) items += item(p, ctxt)
+        return build(items)
+    }
+}
+
+private object FiniteDoubles : StdSerializer<DoubleArray>(DoubleArray::class.java) {
+    private fun readResolve(): Any = FiniteDoubles
+    override fun serialize(value: DoubleArray, gen: JsonGenerator, provider: SerializationContext) {
+        value.firstOrNull { !it.isFinite() }?.let { throw NonFiniteNumber(it) }
+        gen.writeArray(value, 0, value.size)
+    }
+}
+
+private object FiniteFloats : StdSerializer<FloatArray>(FloatArray::class.java) {
+    private fun readResolve(): Any = FiniteFloats
+    override fun serialize(value: FloatArray, gen: JsonGenerator, provider: SerializationContext) {
+        value.firstOrNull { !it.isFinite() }?.let { throw NonFiniteNumber(it) }
+        gen.writeStartArray(value, value.size)
+        for (f in value) gen.writeNumber(f)
+        gen.writeEndArray()
+    }
 }
 
 /** A JSON number (an integer one included) that the type holds as a finite value; never a string. */

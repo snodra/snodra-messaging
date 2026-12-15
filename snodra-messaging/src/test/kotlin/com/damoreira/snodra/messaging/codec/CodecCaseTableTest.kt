@@ -26,6 +26,16 @@ data class FloatField(val x: Float)
 data class BytesField(val b: ByteArray)
 data class NullableDoubleField(val x: Double?)
 data class IntListField(val ns: List<Int>)
+class LongArrayField(val a: LongArray)
+class IntArrayField(val a: IntArray)
+class ShortArrayField(val a: ShortArray)
+class DoubleArrayField(val a: DoubleArray)
+class FloatArrayField(val a: FloatArray)
+class BooleanArrayField(val a: BooleanArray)
+data class ULongField(val n: ULong)
+data class UIntField(val n: UInt)
+@JvmInline value class OrderNumber(val value: Long)
+data class WrappedLongField(val n: OrderNumber)
 
 /**
  * The default codec decodes every payload by the library authors' case table (messages.md, Decoding a field): nothing is
@@ -138,5 +148,43 @@ class CodecCaseTableTest {
 
     @Test fun theWholePayloadNullIsRefused() {
         assertFailsWith<InvalidMessageException> { decodes("null", LongField::class) }
+    }
+
+    @Test fun primitiveArraysFollowTheCaseTable() {
+        assertContentEquals(longArrayOf(1, 100, 12), decodes("""{"a":[1.0,1e2,1.20e1]}""", LongArrayField::class).a)
+        assertContentEquals(intArrayOf(1, 100), decodes("""{"a":[1.0,1e2]}""", IntArrayField::class).a)
+        assertContentEquals(shortArrayOf(7), decodes("""{"a":[7.0]}""", ShortArrayField::class).a)
+        for (bad in listOf("[1.5]", "[\"3\"]", "[true]", "[null]", "[9223372036854775808]", "[1e20]", "3", "\"1\"")) {
+            refuses("""{"a":$bad}""", LongArrayField::class)
+            refuses("""{"a":$bad}""", IntArrayField::class)
+        }
+        refuses("""{"a":[2147483648]}""", IntArrayField::class)
+        refuses("""{"a":[32768]}""", ShortArrayField::class)
+        assertContentEquals(doubleArrayOf(1.5, 2.0), decodes("""{"a":[1.5,2]}""", DoubleArrayField::class).a)
+        assertContentEquals(floatArrayOf(1.5f), decodes("""{"a":[1.5]}""", FloatArrayField::class).a)
+        for (bad in listOf("[\"NaN\"]", "[\"Infinity\"]", "[\"1.5\"]", "[null]", "[true]")) {
+            refuses("""{"a":$bad}""", DoubleArrayField::class)
+            refuses("""{"a":$bad}""", FloatArrayField::class)
+        }
+        assertContentEquals(booleanArrayOf(true, false), decodes("""{"a":[true,false]}""", BooleanArrayField::class).a)
+        for (bad in listOf("[1]", "[\"true\"]", "[null]")) refuses("""{"a":$bad}""", BooleanArrayField::class)
+        assertEquals("""{"a":[1.5]}""", String(codec.encode(DoubleArrayField(doubleArrayOf(1.5)))))
+        assertEquals("""{"a":[1,2]}""", String(codec.encode(LongArrayField(longArrayOf(1, 2)))))
+        for (value in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            assertThrows<InvalidMessageException> { codec.encode(DoubleArrayField(doubleArrayOf(1.0, value))) }
+            assertThrows<InvalidMessageException> { codec.encode(FloatArrayField(floatArrayOf(value.toFloat()))) }
+        }
+    }
+
+    @Test fun unsignedAndWrappedIntegersFollowTheIntegerRows() {
+        assertEquals(100uL, decodes("""{"n":1e2}""", ULongField::class).n)
+        assertEquals(ULong.MAX_VALUE, decodes("""{"n":18446744073709551615}""", ULongField::class).n)
+        assertEquals(7u, decodes("""{"n":7.0}""", UIntField::class).n)
+        for (bad in listOf("1.5", "\"3\"", "true", "null", "-1", "18446744073709551616")) refuses("""{"n":$bad}""", ULongField::class)
+        for (bad in listOf("1.5", "\"3\"", "-1", "4294967296")) refuses("""{"n":$bad}""", UIntField::class)
+        assertEquals("{\"n\":18446744073709551615}", String(codec.encode(ULongField(ULong.MAX_VALUE))))
+        assertEquals(OrderNumber(100), decodes("""{"n":1e2}""", WrappedLongField::class).n)
+        for (bad in listOf("1.5", "\"3\"", "true", "null", "9223372036854775808")) refuses("""{"n":$bad}""", WrappedLongField::class)
+        assertEquals("{\"n\":12}", String(codec.encode(WrappedLongField(OrderNumber(12)))))
     }
 }
