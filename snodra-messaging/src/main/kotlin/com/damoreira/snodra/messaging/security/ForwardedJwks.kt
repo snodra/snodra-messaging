@@ -35,9 +35,9 @@ import java.util.concurrent.TimeoutException
  * - a first load that fails is tried again on the reconnect backoff ([retryMin] doubling up to [retryMax]: 500 ms to 5 s);
  *   until a load succeeds every token fails verification.
  *
- * Made [discovering] an issuer, it first reads `jwks_uri` from `<issuer>/.well-known/openid-configuration`, with the same
- * bound, no redirect and the same backoff after a failure (a discovery that failed is a first load that failed); the
- * document's `issuer` must be the configured one.
+ * Made [discovering] an issuer, it first reads `jwks_uri` from the issuer's metadata (OpenID Connect Discovery, then RFC
+ * 8414, at Spring Security's locations), with the same bound, no redirect and the same backoff after a failure (a discovery
+ * that failed is a first load that failed); the metadata's `issuer` must be present and the configured one.
  */
 class ForwardedJwks private constructor(
     @Volatile private var uri: URI?,
@@ -123,14 +123,42 @@ class ForwardedJwks private constructor(
         }
     }
 
-    /** The `jwks_uri` of [issuer]'s OpenID configuration. */
+    /**
+     * The `jwks_uri` of [issuer]'s metadata, tried at the locations Spring Security tries, in its order: OpenID Connect
+     * Discovery (`<issuer>/.well-known/openid-configuration`), the same inserted into the issuer's path (RFC 8414 style), then
+     * RFC 8414 (`/.well-known/oauth-authorization-server<issuer path>`). Each fetch has the same bound and follows no redirect;
+     * a location that answers anything but HTTP 200 passes to the next. The metadata must name the configured issuer.
+     */
     private fun discover(): URI {
         val configured = issuer!!
-        val document = com.nimbusds.jose.util.JSONObjectUtils.parse(fetch(URI.create(configured.trimEnd('/') + "/.well-known/openid-configuration"), "OpenID configuration"))
-        val named = document["issuer"] as? String
-        check(named == null || named == configured) { "the OpenID configuration names the issuer '$named', not '$configured'" }
-        val jwks = document["jwks_uri"] as? String ?: throw IllegalStateException("the OpenID configuration of $configured has no jwks_uri")
-        return URI.create(jwks)
+        val failures = mutableListOf<String>()
+        for (location in metadataLocations(URI.create(configured))) {
+            val text = try {
+                fetch(location, "metadata")
+            } catch (e: NotFound) {
+                failures += "$location: HTTP ${e.status}"
+                continue
+            }
+            val document = com.nimbusds.jose.util.JSONObjectUtils.parse(text)
+            val named = document["issuer"] as? String
+            check(named == configured) { "the metadata at $location names the issuer '$named', not '$configured'" }
+            val jwks = document["jwks_uri"] as? String ?: throw IllegalStateException("the metadata at $location has no jwks_uri")
+            return URI.create(jwks)
+        }
+        throw IllegalStateException("no metadata for the issuer $configured (${failures.joinToString("; ")}; a redirect is not followed)")
+    }
+
+    /** The answer was not HTTP 200: try the next metadata location. */
+    private class NotFound(val status: Int) : RuntimeException(null, null, false, false)
+
+    private fun metadataLocations(issuer: URI): List<URI> {
+        val path = issuer.rawPath.orEmpty().trimEnd('/')
+        fun at(newPath: String) = URI(issuer.scheme, issuer.rawAuthority, newPath, null, null)
+        return listOf(
+            at("$path/.well-known/openid-configuration"),
+            at("/.well-known/openid-configuration$path"),
+            at("/.well-known/oauth-authorization-server$path"),
+        )
     }
 
     private fun fetch(target: URI, what: String = "JWKS"): String {
@@ -142,7 +170,10 @@ class ForwardedJwks private constructor(
         } catch (e: ExecutionException) {
             throw IllegalStateException(e.cause?.toString() ?: e.toString(), e.cause)
         }
-        if (response.statusCode() != 200) throw IllegalStateException("the $what endpoint answered HTTP ${response.statusCode()} (a redirect is not followed)")
+        if (response.statusCode() != 200) {
+            if (what == "metadata") throw NotFound(response.statusCode())
+            throw IllegalStateException("the $what endpoint answered HTTP ${response.statusCode()} (a redirect is not followed)")
+        }
         return response.body()
     }
 

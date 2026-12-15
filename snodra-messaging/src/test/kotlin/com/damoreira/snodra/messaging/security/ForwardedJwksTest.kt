@@ -45,6 +45,8 @@ class ForwardedJwksTest {
     private val discoveryHits = AtomicInteger()
     private val discoveryStatus = AtomicInteger(200)
     private val discoveryDelayMs = AtomicLong(0)
+    private val rfc8414Hits = AtomicInteger()
+    private val notFound = java.util.concurrent.CopyOnWriteArrayList<String>()
     private fun issuer() = "http://127.0.0.1:${server.address.port}/realm"
 
     init {
@@ -72,6 +74,18 @@ class ForwardedJwksTest {
             exchange.sendResponseHeaders(discoveryStatus.get(), if (discoveryStatus.get() == 200) body.size.toLong() else -1)
             if (discoveryStatus.get() == 200) exchange.responseBody.use { it.write(body) } else exchange.close()
         }
+        // An issuer whose metadata omits `issuer`, and one that publishes RFC 8414 metadata only.
+        server.createContext("/anonymous/.well-known/openid-configuration") { exchange ->
+            discoveryHits.incrementAndGet()
+            val body = """{"jwks_uri":"http://127.0.0.1:${server.address.port}/jwks"}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong()); exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/.well-known/oauth-authorization-server/as") { exchange ->
+            rfc8414Hits.incrementAndGet()
+            val body = """{"issuer":"http://127.0.0.1:${server.address.port}/as","jwks_uri":"http://127.0.0.1:${server.address.port}/jwks"}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong()); exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/") { exchange -> notFound.add(exchange.requestURI.path); exchange.sendResponseHeaders(404, -1); exchange.close() }
         server.createContext("/movedrealm/.well-known/openid-configuration") { exchange ->
             exchange.responseHeaders.add("Location", "${issuer()}/.well-known/openid-configuration")
             exchange.sendResponseHeaders(302, -1)
@@ -227,6 +241,37 @@ class ForwardedJwksTest {
                 assertEquals("u-1", decoder.decode(k1.token(issuer())).subject)
                 assertFailsWith<JwtException> { decoder.decode(k1.token("https://elsewhere.test")) }
                 assertEquals(1, discoveryHits.get())
+            }
+    }
+
+    @Test fun discoveryRefusesMetadataWithoutItsIssuer() {
+        val k1 = Key("k1")
+        published.set(listOf(k1))
+        val anonymous = "http://127.0.0.1:${server.address.port}/anonymous"
+        assertFailsWith<JwtException> { ForwardedJwks.decoder(discovering(anonymous), issuer = anonymous).decode(k1.token(anonymous)) }
+        assertEquals(1, discoveryHits.get())
+        assertEquals(0, hits.get(), "no keys are fetched from metadata that does not name its issuer")
+    }
+
+    @Test fun discoveryFallsBackToRfc8414Metadata() {
+        val k1 = Key("k1")
+        published.set(listOf(k1))
+        val issuer = "http://127.0.0.1:${server.address.port}/as"
+        val decoder = ForwardedJwks.decoder(discovering(issuer), issuer = issuer)
+        assertEquals("u-1", decoder.decode(k1.token(issuer)).subject)
+        assertEquals(1, rfc8414Hits.get())
+        assertEquals(listOf("/as/.well-known/openid-configuration", "/.well-known/openid-configuration/as"), notFound.toList(), "Spring's order")
+    }
+
+    @Test fun aPublicKeyLocationKeepsTheOfflineDecoder() {
+        val pem = java.nio.file.Files.createTempFile("issuer", ".pem")
+        val key = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        java.nio.file.Files.writeString(pem, "-----BEGIN PUBLIC KEY-----\n" + java.util.Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(key.public.encoded) + "\n-----END PUBLIC KEY-----\n")
+        org.springframework.boot.test.context.runner.ApplicationContextRunner()
+            .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(com.damoreira.snodra.messaging.config.ForwardedJwksAutoConfiguration::class.java))
+            .withPropertyValues("spring.security.oauth2.resourceserver.jwt.issuer-uri=${issuer()}", "spring.security.oauth2.resourceserver.jwt.public-key-location=file:$pem")
+            .run { context ->
+                assertTrue(context.getBeansOfType(org.springframework.security.oauth2.jwt.JwtDecoder::class.java).isEmpty(), "the library leaves a local key to Spring Boot")
             }
     }
 }
