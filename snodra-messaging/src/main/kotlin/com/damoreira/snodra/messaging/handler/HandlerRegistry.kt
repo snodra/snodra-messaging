@@ -111,6 +111,9 @@ class HandlerRegistry(private val typeResolver: MessageTypeResolver) {
     /** The `@ResetHandler`s of [processor], in registration order (beans as registered, then by method name). */
     fun resetHandlers(processor: String): List<ResetHandlerMethod> = resets.filter { it.processor == processor }
 
+    /** Every `@ResetHandler`, in registration order. */
+    fun resetHandlers(): List<ResetHandlerMethod> = resets.toList()
+
     /** The processors that have at least one event handler, `default` included when it has one. */
     fun processors(): Set<String> = events.values.flatten().mapTo(sortedSetOf()) { it.processor }
 

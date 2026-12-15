@@ -15,6 +15,7 @@ import com.damoreira.snodra.messaging.eventstore.EventHeaders
 import com.damoreira.snodra.messaging.tracing.CorrelationContext
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 
@@ -46,8 +47,25 @@ class LocalEventDispatcher(
     private val store: MessageStore,
     private val sagaStage: SagaStage = SagaStage.NONE,
     private val metrics: MessagingMetrics = NoopMessagingMetrics,
-) {
+) : SmartInitializingSingleton {
     private val log = LoggerFactory.getLogger(LocalEventDispatcher::class.java)
+
+    /** Once every bean exists (so every handler is registered): a reset handler whose processor runs nothing fails the startup. */
+    override fun afterSingletonsInstantiated() = verifyResetHandlers()
+
+    /**
+     * Fails with an [IllegalStateException] naming the processor when a `@ResetHandler` belongs to a processor that runs nothing
+     * here (no event handler, and for `default` no saga either): it would never run.
+     */
+    fun verifyResetHandlers() {
+        val orphan = registry.resetHandlers().firstOrNull { !runs(it.processor) } ?: return
+        val handlers = registry.resetHandlers(orphan.processor).joinToString(", ") { it.label }
+        throw IllegalStateException(
+            "Reset handler $handlers belongs to processor '${orphan.processor}', which has no event handler" +
+                (if (orphan.processor == Processors.DEFAULT) " and no saga" else "") +
+                " in this service: it would never run. Put it in a class with an @EventHandler of that processor, or remove it",
+        )
+    }
     private val tx = TransactionTemplate(store.transactions)
 
     /** What [dispatch] did with an event. */
