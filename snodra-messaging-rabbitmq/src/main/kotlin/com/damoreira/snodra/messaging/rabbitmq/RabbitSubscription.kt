@@ -550,8 +550,7 @@ internal class RabbitSubscription private constructor(
         /** Subscription ids are one byte per connection: past the last one another connection to the node is opened. */
         private const val MAX_SUBSCRIPTION_ID = 255
 
-        private fun offsetOf(position: String): Long =
-            position.toLongOrNull()?.takeIf { it >= 0 } ?: throw EventStoreException.Invalid("position \"$position\" is not an offset")
+        private fun offsetOf(position: String): Long = RabbitWire.offset(position)
 
         /**
          * Joins [spec] as one more member ([member] tells it apart), blocking; [EventStoreException.Failed] when the source does not

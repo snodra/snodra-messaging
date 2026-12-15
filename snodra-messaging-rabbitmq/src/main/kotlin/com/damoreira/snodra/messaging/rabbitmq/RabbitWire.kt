@@ -4,6 +4,7 @@ import com.rabbitmq.stream.Codec
 import com.rabbitmq.stream.Message
 import com.rabbitmq.stream.amqp.Symbol
 import com.rabbitmq.stream.codec.InternalCodec
+import com.damoreira.snodra.messaging.eventstore.EventStoreException
 import com.damoreira.snodra.messaging.eventstore.Delivery
 import com.damoreira.snodra.messaging.eventstore.OutgoingEvent
 import io.netty.buffer.Unpooled
@@ -25,6 +26,14 @@ internal object RabbitWire {
 
     /** The segment of a source that is one plain stream (a dead-letter stream). */
     const val SINGLE_SEGMENT = "0"
+
+    /**
+     * [position] as a stream offset: a decimal number from 0 to 2^63-1 (9223372036854775807), else [EventStoreException.Invalid].
+     * An offset is an unsigned 64-bit number on the wire, but no Snodra add-on accepts one above 2^63-1.
+     */
+    fun offset(position: String): Long =
+        position.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }?.toLongOrNull()
+            ?: throw EventStoreException.Invalid("position \"$position\" is not an offset (a decimal number from 0 to ${Long.MAX_VALUE})")
 
     /** The client's own AMQP 1.0 codec, without dependencies (the one its `Client` uses by default). */
     val codec: Codec = InternalCodec()

@@ -28,6 +28,16 @@ class RabbitEventStoreTest {
     }
 
     @Test
+    fun aPositionAboveTheLongBoundIsInvalid() = runBlocking {
+        assertEquals(0, store.compare("9223372036854775807", "9223372036854775807"))
+        for (position in listOf("9223372036854775808", "18446744073709551615", "-1", "+5")) {
+            val refused = assertThrows(EventStoreException.Invalid::class.java) { store.compare(position, "1") }
+            assertEquals("invalid: position \"$position\" is not an offset (a decimal number from 0 to 9223372036854775807)", refused.message)
+            assertThrows(EventStoreException.Invalid::class.java) { store.compare("1", position) }
+        }
+    }
+
+    @Test
     fun `an event over the frame is rejected before any connection, an unreachable broker is a failure`() = runBlocking {
         val big = OutgoingEvent("s", "e-1", "t", null, emptyMap(), ByteArray(RabbitPublisher.MAX_FRAME))
         assertThrows(EventStoreException.Rejected::class.java) { runBlocking { store.publish(big) } }

@@ -111,12 +111,8 @@ class RabbitEventStore internal constructor(
         return RabbitSubscriptionAdmin(spec, connector, api, live)
     }
 
-    /** Offsets are decimal numbers; a position that is none is [EventStoreException.Invalid]. */
-    override fun compare(a: String, b: String): Int {
-        val x = a.toLongOrNull() ?: throw EventStoreException.Invalid("position \"$a\" is not an offset")
-        val y = b.toLongOrNull() ?: throw EventStoreException.Invalid("position \"$b\" is not an offset")
-        return x.compareTo(y)
-    }
+    /** Offsets are decimal numbers up to 2^63-1, ordered by value; a position that is none is [EventStoreException.Invalid]. */
+    override fun compare(a: String, b: String): Int = RabbitWire.offset(a).compareTo(RabbitWire.offset(b))
 
     /** Closes the publishers' connections (each subscription closes its own) and the management API's client. */
     override fun close() {
@@ -141,7 +137,7 @@ class RabbitEventStore internal constructor(
         /**
          * The event store of [settings], having asked the management API (when configured) once: [EventStoreException.Failed] when it
          * does not answer (or answers what cannot be trusted); `replay` is not declared when its metrics collection is off
-         * (`management.disable_stats`), since its consumer list is then empty whoever reads. Blocking.
+         * (`disable_stats` or `disable_metrics_collector`), since its consumer list is then empty whoever reads. Blocking.
          */
         fun open(settings: RabbitEventStoreSettings): RabbitEventStore = open(settings, ::managementOf)
 
@@ -166,7 +162,7 @@ class RabbitEventStore internal constructor(
                 }
             }
             api.close()
-            log.warn("The RabbitMQ management API collects no metrics (management.disable_stats): the event store does not declare replay")
+            log.warn("The RabbitMQ management API collects no metrics (disable_stats or disable_metrics_collector): the event store does not declare replay")
             return RabbitEventStore(settings, null)
         }
 

@@ -92,8 +92,7 @@ internal class RabbitSubscriptionAdmin(
 
     /** [position] of [n]'s segment as an offset the segment has (not past its end). */
     private fun checked(n: Now, position: String): Long {
-        val offset = position.toLongOrNull()?.takeIf { it >= 0 }
-            ?: throw EventStoreException.Invalid("position $position of segment ${n.part.segment} is not an offset")
+        val offset = RabbitWire.offset(position)
         if (offset > n.bounds.head) throw EventStoreException.Invalid("position $offset of segment ${n.part.segment} is past its head ${n.bounds.head}")
         return offset
     }
