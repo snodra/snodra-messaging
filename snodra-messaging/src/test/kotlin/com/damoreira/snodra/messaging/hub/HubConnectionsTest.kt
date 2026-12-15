@@ -664,6 +664,23 @@ class HubConnectionsTest {
     private suspend fun eventually(timeoutMs: Long, condition: () -> Boolean) =
         withTimeout(timeoutMs) { while (!condition()) delay(10) }
 
+    @Test fun aCallAfterShutdownBeganIsNeverSent() = runBlocking {
+        val a = hub()
+        handler(listOf(a.name))
+        val caller = client(listOf(a.name), "a").apply { start(); assertTrue(awaitRegistered(wait)) }
+        val nowhere = client(listOf("no-such-hub"), "c").apply { start() }
+        val waiting = async { runCatching { nowhere.send(request(timeoutMs = 5000)) }.exceptionOrNull() }
+        delay(200)
+
+        caller.beginShutdown()
+        nowhere.beginShutdown()
+
+        val refused = assertFailsWith<HubUnavailableException> { caller.send(request()) }
+        assertEquals("'test.Ping' not sent: the app is shutting down", refused.message)
+        val waited = assertIs<HubUnavailableException>(withTimeout(2000) { waiting.await() })
+        assertEquals("'test.Ping' not sent: the app is shutting down", waited.message)
+    }
+
     private fun request(type: String = "test.Ping", timeoutMs: Int = 2000, routingKey: String = "") = Request.newBuilder()
         .setId(UUID.randomUUID().toString())
         .setKind(RequestKind.COMMAND)

@@ -378,6 +378,7 @@ class HubLifecycle(
         if (!running) return
         running = false
         try {
+            connections.beginShutdown() // a call from now on is never sent
             runBlocking {
                 connections.register(emptySet(), emptySet())
                 val deregistered = runCatching { connections.awaitRegistered(Duration.ofSeconds(1)) }.getOrDefault(false)

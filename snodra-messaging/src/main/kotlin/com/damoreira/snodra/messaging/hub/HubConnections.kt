@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -170,6 +171,7 @@ class HubConnections(
     private val jobs = mutableListOf<Job>()
 
     private val live = MutableStateFlow<List<HubConnection>>(emptyList())
+    private val shuttingDown = MutableStateFlow(false)
     private val anyLive = MutableStateFlow(false)
     private val roundRobin = AtomicInteger()
 
@@ -370,6 +372,7 @@ class HubConnections(
         // How long the call waits for a hub to take it, and the latest a hop starts: the caller's timeout (timeout_ms), else
         // request-timeout, else 5 s. The same rule bounds the whole call (callBound), which the saga relay waits for.
         val wait = HubProtocol.hubWait(request.timeoutMs, settings.requestTimeout)
+        if (shuttingDown.value) throw shuttingDown(request)
         val deadline = System.nanoTime() + wait.toNanos()
         val tried = HashSet<HubConnection>()
         var moves = 0
@@ -381,7 +384,9 @@ class HubConnections(
             if (connection == null && lastDeclined != null) return lastDeclined
             val leftMs = (deadline - System.nanoTime()) / 1_000_000
             if (connection == null || leftMs <= 0) {
-                val changed = connection == null && leftMs > 0 && withTimeoutOrNull(leftMs) { live.first { it != hubs } } != null
+                val changed = connection == null && leftMs > 0 &&
+                    withTimeoutOrNull(leftMs) { combine(live, shuttingDown) { now, stopping -> now != hubs || stopping }.first { it } } != null
+                if (shuttingDown.value) throw shuttingDown(request)
                 if (!changed) {
                     throw HubUnavailableException(
                         if (tried.isEmpty()) "no hub connected within ${DurationText.of(wait)}" else "no hub took the request within ${DurationText.of(wait)}",
@@ -429,8 +434,20 @@ class HubConnections(
         live.value.maxOfOrNull { it.hubDeadlineBound(type, timeoutMs) }
             ?: Duration.ofMillis(HubProtocol.hubDeadlineBoundMs(timeoutMs, type, com.damoreira.snodra.server.v1.RegisterAck.getDefaultInstance()))
 
+    /**
+     * The application began to shut down: from now on a call fails before anything is sent, as never sent, with
+     * `'<type>' not sent: the app is shutting down`, and so does one still waiting for a hub. Requests already written are
+     * left to finish (or to [stop]).
+     */
+    fun beginShutdown() {
+        shuttingDown.value = true
+    }
+
+    private fun shuttingDown(request: Request) = HubUnavailableException("'${request.type}' not sent: the app is shutting down")
+
     /** Closes every stream, stops reconnecting and resolving, and fails every request in flight. */
     suspend fun stop() {
+        beginShutdown()
         val members = synchronized(lock) {
             stopped = true
             jobs.forEach { it.cancel() }
