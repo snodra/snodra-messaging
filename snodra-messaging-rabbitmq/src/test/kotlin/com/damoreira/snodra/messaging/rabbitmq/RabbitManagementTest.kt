@@ -101,6 +101,24 @@ class RabbitManagementTest {
     }
 
     @Test
+    fun eitherMetricsSwitchDropsReplay() {
+        val settings = RabbitEventStoreSettings(hosts = listOf("127.0.0.1:1"), management = RabbitManagementSettings(url))
+        for ((overview, stats) in listOf(
+            """{"disable_stats": false, "disable_metrics_collector": false}""" to true,
+            """{}""" to true,
+            """{"disable_metrics_collector": true}""" to false,
+            """{"disable_stats": false, "disable_metrics_collector": true}""" to false,
+            """{"disable_stats": true, "disable_metrics_collector": false}""" to false,
+        )) {
+            answers["/api/overview"] = 200 to overview
+            assertEquals(stats, api().statsEnabled(), overview)
+            RabbitEventStore.open(settings).use { assertEquals(stats, Capability.REPLAY in it.capabilities, overview) }
+        }
+        answers["/api/overview"] = 200 to """{"disable_metrics_collector": "yes"}"""
+        assertThrows(EventStoreException.Failed::class.java) { api().statsEnabled() }
+    }
+
+    @Test
     fun `open declares replay only when the API answers with its metrics on`() {
         val settings = RabbitEventStoreSettings(hosts = listOf("127.0.0.1:1"), management = RabbitManagementSettings(url))
         answers["/api/overview"] = 200 to """{"disable_stats": false}"""

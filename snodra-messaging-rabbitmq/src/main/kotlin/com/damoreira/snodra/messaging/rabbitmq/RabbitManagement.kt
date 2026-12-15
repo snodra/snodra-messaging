@@ -31,7 +31,7 @@ private val log = LoggerFactory.getLogger(RabbitManagement::class.java)
 /**
  * The management HTTP API (plugin `rabbitmq_stream_management`): the stream consumers connected now, which the stream protocol
  * cannot list. It tells who reads a subscription (the reset's refusal). It fails closed: an answer of another shape, a consumer
- * without its stream or properties, a non-string property, or metrics switched off (`management.disable_stats`) is an error,
+ * without its stream or properties, a non-string property, or metrics switched off (`disable_stats` or `disable_metrics_collector`) is an error,
  * never "nobody reads". No redirect is followed; an answer is read up to [MAX_ANSWER] bytes.
  */
 internal class RabbitManagement(settings: RabbitManagementSettings, streamUser: String, streamPassword: String, private val virtualHost: String) :
@@ -69,19 +69,24 @@ internal class RabbitManagement(settings: RabbitManagementSettings, streamUser: 
     /** One stream consumer the API lists: its name (the subscription's; null for one without), its stream, its member. */
     data class Consumer(val name: String?, val stream: String, val member: String)
 
-    /** Whether the broker collects the metrics the consumer list comes from (with `management.disable_stats` the list is always empty). */
+    /**
+     * Whether the broker collects the metrics the consumer list comes from: with `management.disable_stats` or the metrics collector
+     * off (`disable_metrics_collector`) the list is always empty. Either one true is enough.
+     */
     fun statsEnabled(): Boolean {
         val overview = get("overview")
         if (!overview.isObject) throw failed("the overview is not an object")
-        val disabled = overview.get("disable_stats") ?: return true
-        if (!disabled.isBoolean) throw failed("the overview's disable_stats is $disabled")
-        return !disabled.booleanValue()
+        return METRICS_SWITCHES.none { name ->
+            val disabled = overview.get(name) ?: return@none false
+            if (!disabled.isBoolean) throw failed("the overview's $name is $disabled")
+            disabled.booleanValue()
+        }
     }
 
     /** Every stream consumer of the virtual host; fails, never "nobody", on an answer it cannot trust. */
     fun consumers(): List<Consumer> {
         if (!statsEnabled()) {
-            throw failed("it collects no metrics (management.disable_stats): it cannot tell who reads a subscription")
+            throw failed("it collects no metrics (disable_stats or disable_metrics_collector): it cannot tell who reads a subscription")
         }
         return parseConsumers(get("stream/consumers/" + URLEncoder.encode(virtualHost, Charsets.UTF_8).replace("+", "%20")))
     }
@@ -156,6 +161,9 @@ internal class RabbitManagement(settings: RabbitManagementSettings, streamUser: 
     private fun failed(why: String) = EventStoreException.Failed("the RabbitMQ management API ($root): $why")
 
     companion object {
+        /** The overview's switches that turn the metrics the consumer list needs off; either one true is enough. */
+        private val METRICS_SWITCHES = listOf("disable_stats", "disable_metrics_collector")
+
         /** The largest answer read from the management API. */
         const val MAX_ANSWER = 16 * 1024 * 1024
 
