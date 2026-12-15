@@ -122,11 +122,14 @@ internal class Db(
 
     /**
      * A batched delete of the rows of [table] (primary key [key]) matching [condition], [BATCH] at a time, each batch in a
-     * transaction of its own; how many were deleted.
+     * transaction of its own; how many were deleted. A row deletes only if it still matches [condition] at the moment of the
+     * delete: one updated after the batch chose it (an external call settled again, a dispatch entry reset) is kept. On
+     * PostgreSQL the condition is repeated outside the subquery (which only chose the rows, from a snapshot), so the delete
+     * re-checks it on the row it waited for; MySQL's `DELETE ... WHERE condition LIMIT n` checks it on the locked row already.
      */
     fun purge(table: String, key: String, condition: String, params: Map<String, Any?>): Long {
         val sql = when (dialect) {
-            PostgresDialect -> "DELETE FROM $table WHERE $key IN (SELECT $key FROM $table WHERE $condition LIMIT $BATCH)"
+            PostgresDialect -> "DELETE FROM $table WHERE $key IN (SELECT $key FROM $table WHERE $condition LIMIT $BATCH) AND ($condition)"
             MySqlDialect -> "DELETE FROM $table WHERE $condition LIMIT $BATCH"
         }
         var total = 0L

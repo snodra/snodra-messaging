@@ -79,6 +79,51 @@ abstract class JdbcPurgeTest(private val database: TestDatabase) {
         }
     }
 
+    /**
+     * Two sessions: session A updates an expired row (an external call settled again) and holds it uncommitted while the purge, in
+     * session B, has chosen it and waits on A's row lock. Once A commits, the row no longer matches the purge's condition: the purge
+     * keeps it.
+     */
+    @Test
+    fun thePurgeKeepsARowUpdatedWhileItWaits() = runBlocking {
+        database.dataSource().use { ds ->
+            val t0 = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+            val store = JdbcMessageStore(ds, database.dialect, clock = Clock.fixed(t0, ZoneOffset.UTC)).also { it.initSchema() }
+            store.externalCalls.insert(ExternalCallRecord("print:old", ExternalCallStatus.SUCCEEDED, updatedAt = t0))
+            val later = t0.plus(Duration.ofDays(31))
+            val purging = JdbcMessageStore(ds, database.dialect, clock = Clock.fixed(later, ZoneOffset.UTC))
+
+            ds.connection.use { a ->
+                a.autoCommit = false
+                a.prepareStatement("UPDATE snodra_external_calls SET updated_at = ? WHERE id = ?").use {
+                    it.setObject(1, database.dialect.timestamp(later))
+                    it.setString(2, "print:old")
+                    assertEquals(1, it.executeUpdate())
+                }
+                val purge = java.util.concurrent.CompletableFuture.supplyAsync { purging.purgeExpired() }
+                // The purge reaches the row and waits on A's lock.
+                val deadline = System.nanoTime() + 20_000_000_000L
+                while (!waitingOnALock(ds)) {
+                    check(System.nanoTime() < deadline) { "the purge never waited on the row lock" }
+                    check(!purge.isDone) { "the purge ended without waiting: ${runCatching { purge.get() }}" }
+                    Thread.sleep(50)
+                }
+                a.commit()
+                assertEquals(0L, purge.get(30, java.util.concurrent.TimeUnit.SECONDS), "the row was updated while the purge waited: kept")
+            }
+            assertEquals("print:old", purging.externalCalls.find("print:old")?.id)
+        }
+    }
+
+    /** Whether a session of the test database waits on a lock now. */
+    private fun waitingOnALock(ds: javax.sql.DataSource): Boolean = ds.connection.use { c ->
+        val sql = when (database) {
+            TestDatabase.POSTGRES -> "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            TestDatabase.MYSQL -> "SELECT COUNT(*) FROM performance_schema.data_lock_waits"
+        }
+        c.createStatement().use { st -> st.executeQuery(sql).use { it.next() && it.getLong(1) > 0 } }
+    }
+
     private fun letter(id: String, at: Instant, expireAt: Instant): DeadLetter {
         val position = if (id == "expiring") "1" else "2"
         return DeadLetter(
