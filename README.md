@@ -164,16 +164,18 @@ through `snodra-messaging-jdbc`), so a redelivered event is skipped. The key is 
 a processor in publish order. A class annotated `@ProcessingGroup("orders")` runs its handlers in the processor
 `orders` instead of `default`, which also runs the sagas.
 
-The service's own code works the dead letters, the parked saga events and the pause as the hub's dashboard does: in
-mode `collection` (the default), `DeadLetters.retry(id)` returns a `RetryResult` (`Retried`, `Failed`, `Blocked` behind
-its key's head and so on), `SagaFailures.retry(id)` applies a parked saga event once, and
-`ProcessorControl.pause("orders")` pauses the processor on every instance.
+The service's own code works the dead letters and the pause as the hub's dashboard does: in mode `collection` (the
+default), `DeadLetters.retry(id)` returns a `RetryResult` (`Retried`, `Failed`, `Blocked` behind its key's head and so
+on) and `ProcessorControl.pause("orders")` pauses the processor on every instance. It also works the parked saga
+events, which the dashboard does not: `SagaFailures.retry(id)` applies a parked saga event once.
 
 ## Documentation
 
-The library needs **Snodra Server 0.8.0 or later**, with its schema catalogue on (the default): it declares the
-contract of every handled type and consumed event. Kotlin generates its own schemas and the generators of the libraries
-differ, so a service in another language that serves the same type must declare the same checked-in schema as this one
+The library needs **Snodra Server 0.8.0 or later**: it speaks that release's `hub.proto` (CI tests against 0.8.0), and
+a 0.7 hub reports a dead-letter retry the library answers `Skipped` as a failure. The hub's schema catalogue must be on
+(the default): the library declares the contract of every handled type and consumed event. Kotlin generates its own
+schemas and the generators of the libraries differ, so a service in another language that serves the same type must
+declare the same checked-in schema as this one
 ([Services in different languages](https://snodra.damoreira.com/docs/library-authors/contracts/#services-in-different-languages)).
 
 - [Quick start](https://snodra.damoreira.com/docs/messaging/kotlin/quickstart/),
