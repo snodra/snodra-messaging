@@ -179,7 +179,9 @@ class JdbcMessageStoreAutoConfigurationTest {
             assertSame(context.getBean("myStore"), context.getBean(MessageStore::class.java))
         }
         val mongo = com.damoreira.snodra.messaging.mongo.MongoMessageStore(mockk(relaxed = true), mockk(relaxed = true))
-        both.withBean("myMongoStore", com.damoreira.snodra.messaging.mongo.MongoMessageStore::class.java, { mongo }).run { context ->
+        // The mocked MongoDB has no index for the schema check: the indexes are "created" instead.
+        both.withBean("myMongoStore", com.damoreira.snodra.messaging.mongo.MongoMessageStore::class.java, { mongo })
+            .withPropertyValues("snodra.messaging.store.init-schema=true").run { context ->
             assertNull(context.startupFailure)
             assertSame(mongo, context.getBean(MessageStore::class.java))
         }
@@ -238,7 +240,8 @@ class JdbcMessageStoreAutoConfigurationTest {
             assertNull(context.startupFailure)
             assertTrue(context.getBean(MessageStore::class.java) is JdbcMessageStore)
         }
-        both.withPropertyValues("snodra.messaging.store.type=mongo").run { context ->
+        // The mocked MongoDB has no index for the schema check: the indexes are "created" instead.
+        both.withPropertyValues("snodra.messaging.store.type=mongo", "snodra.messaging.store.init-schema=true").run { context ->
             assertNull(context.startupFailure)
             assertTrue(context.getBean(MessageStore::class.java) is com.damoreira.snodra.messaging.mongo.MongoMessageStore)
         }
