@@ -878,6 +878,32 @@ abstract class MessageStoreConformanceTest {
         assertTrue(dispatch.claimLease("s1", "relay-c", until = t.plusSeconds(90), now = t.plusSeconds(62)), "released: free")
     }
 
+    /**
+     * An empty claim owner is invalid ([IllegalArgumentException]), before anything is read or written: a claim of the outbox, the
+     * take, renewal and release of a saga's dispatch lease, and a deadline's claim. An empty owner would match a free entry's
+     * empty owner, so two relays would hold one entry.
+     */
+    @Test
+    fun anEmptyClaimOwnerIsRefused() = runBlocking {
+        val t = now()
+        store.outbox.append(entry("e-1", createdAt = t, seq = 1))
+        store.sagas.deadlines.insert(DeadlineDocument("d1", "t.Order", "s-1", "remind", null, null, t.minusSeconds(5), "c"))
+        val calls: List<Pair<String, () -> Any?>> = listOf(
+            "outbox claim" to { runBlocking { store.outbox.claim("", Duration.ofSeconds(30), limit = 10) } },
+            "dispatch lease claim" to { store.sagas.dispatch.claimLease("s1", "", until = t.plusSeconds(30), now = t) },
+            "dispatch lease renewal" to { store.sagas.dispatch.renewLease("s1", "", until = t.plusSeconds(30)) },
+            "dispatch lease release" to { store.sagas.dispatch.releaseLease("s1", "") },
+            "deadline claim" to { store.sagas.deadlines.claimDue("", t, t.plusSeconds(30)) },
+        )
+        for ((what, call) in calls) {
+            val refused = assertThrows(IllegalArgumentException::class.java, { call() }, what)
+            assertTrue(refused.message!!.contains("owner"), "$what: ${refused.message}")
+        }
+        assertEquals(listOf("e-1"), store.outbox.claim("relay", Duration.ofSeconds(30), limit = 10).map { it.id }, "the refused claim held nothing")
+        assertTrue(store.sagas.dispatch.claimLease("s1", "relay", until = t.plusSeconds(30), now = t), "the refused claim took no lease")
+        assertEquals("d1", store.sagas.deadlines.claimDue("relay", t, t.plusSeconds(30))?.id, "the refused claim held no deadline")
+    }
+
     @Test
     fun dueDeadlinesAreClaimedOnceUntilTheirLeaseExpires() {
         val deadlines = store.sagas.deadlines

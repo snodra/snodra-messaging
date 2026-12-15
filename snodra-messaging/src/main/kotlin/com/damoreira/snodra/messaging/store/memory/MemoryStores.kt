@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.store.memory
 
+import com.damoreira.snodra.messaging.store.requireClaimOwner
 import com.damoreira.snodra.messaging.deadletter.DeadLetter
 import com.damoreira.snodra.messaging.deadletter.DeadLetterError
 import com.damoreira.snodra.messaging.deadletter.DeadLetterReason
@@ -115,6 +116,7 @@ internal class MemoryOutboxStore(private val store: MemoryMessageStore) : Outbox
     }
 
     override suspend fun claim(owner: String, lease: Duration, limit: Int): List<OutboxEntry> = store.locked {
+        requireClaimOwner(owner)
         val now = store.now()
         val view = store.view(store.outboxTable, joined = false)
         val claimable = view.values().filter { row ->

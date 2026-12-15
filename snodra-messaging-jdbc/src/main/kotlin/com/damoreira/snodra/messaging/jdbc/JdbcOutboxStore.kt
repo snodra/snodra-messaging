@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.jdbc
 
+import com.damoreira.snodra.messaging.store.requireClaimOwner
 import com.damoreira.snodra.messaging.store.OutboxEntry
 import com.damoreira.snodra.messaging.store.OutboxStore
 import com.damoreira.snodra.messaging.store.ProcessedEventStore
@@ -37,7 +38,9 @@ internal class JdbcOutboxStore(
         }
     }
 
-    override suspend fun claim(owner: String, lease: Duration, limit: Int): List<OutboxEntry> = db.own { jdbc ->
+    override suspend fun claim(owner: String, lease: Duration, limit: Int): List<OutboxEntry> = requireClaimOwner(owner).let { claimed(owner, lease, limit) }
+
+    private fun claimed(owner: String, lease: Duration, limit: Int): List<OutboxEntry> = db.own { jdbc ->
         val now = db.now()
         val rows = jdbc.sql(CLAIM).param("owner", owner).param("now", db.ts(now)).param("limit", limit).query(::read).list()
         if (rows.isNotEmpty()) {

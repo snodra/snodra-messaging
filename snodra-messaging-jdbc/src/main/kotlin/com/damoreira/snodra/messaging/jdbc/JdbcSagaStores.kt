@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.jdbc
 
+import com.damoreira.snodra.messaging.store.requireClaimOwner
 import com.damoreira.snodra.messaging.saga.Association
 import com.damoreira.snodra.messaging.saga.DeadlineDocument
 import com.damoreira.snodra.messaging.saga.DeadlineStatus
@@ -260,6 +261,7 @@ internal class JdbcSagaDispatchStore(private val db: Db) : SagaDispatchStore {
      * another claim got it. A lock conflict with another claim (a deadlock) is that claim winning: false.
      */
     override fun claimLease(sagaId: String, owner: String, until: Instant, now: Instant): Boolean {
+        requireClaimOwner(owner)
         Limits.check("a saga id", sagaId, Limits.ID)
         val params = mapOf("sagaId" to sagaId, "owner" to owner, "until" to db.ts(until), "now" to db.ts(now))
         return try {
@@ -281,12 +283,15 @@ internal class JdbcSagaDispatchStore(private val db: Db) : SagaDispatchStore {
         }
     }
 
-    override fun renewLease(sagaId: String, owner: String, until: Instant): Boolean = db.tx {
+    override fun renewLease(sagaId: String, owner: String, until: Instant): Boolean = requireClaimOwner(owner).let { renewed(sagaId, owner, until) }
+
+    private fun renewed(sagaId: String, owner: String, until: Instant): Boolean = db.tx {
         it.sql("UPDATE snodra_saga_dispatch_leases SET lease_until = :until WHERE saga_id = :sagaId AND owner = :owner")
             .param("until", db.ts(until)).param("sagaId", sagaId).param("owner", owner).update() == 1
     }
 
     override fun releaseLease(sagaId: String, owner: String) {
+        requireClaimOwner(owner)
         db.tx { it.sql("DELETE FROM snodra_saga_dispatch_leases WHERE saga_id = :sagaId AND owner = :owner").param("sagaId", sagaId).param("owner", owner).update() }
     }
 
@@ -363,7 +368,9 @@ internal class JdbcDeadlineStore(private val db: Db) : DeadlineStore {
             .param("now", db.ts(now)).param("id", id).update() == 1
     }
 
-    override fun claimDue(owner: String, now: Instant, leaseUntil: Instant): DeadlineDocument? = db.own { jdbc ->
+    override fun claimDue(owner: String, now: Instant, leaseUntil: Instant): DeadlineDocument? = requireClaimOwner(owner).let { claimedDue(owner, now, leaseUntil) }
+
+    private fun claimedDue(owner: String, now: Instant, leaseUntil: Instant): DeadlineDocument? = db.own { jdbc ->
         val due = jdbc.sql(CLAIM).param("now", db.ts(now)).query(::readDeadline).optional().orElse(null) ?: return@own null
         jdbc.sql("UPDATE snodra_deadlines SET claimed_by = :owner, claimed_until = :until WHERE id = :id")
             .param("owner", owner).param("until", db.ts(leaseUntil)).param("id", due.id).update()

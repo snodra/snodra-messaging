@@ -53,3 +53,12 @@ interface MessageStore {
      */
     fun checkSchema() = Unit
 }
+
+/**
+ * Refuses an empty claim owner ([IllegalArgumentException]) before anything is read or written: every claim, mark or lease of the
+ * outbox, a saga's dispatch lease or a deadline names its owner, and an empty one would match a free entry's empty owner.
+ * Every store calls it first.
+ */
+fun requireClaimOwner(owner: String) {
+    require(owner.isNotEmpty()) { "a claim owner must not be empty" }
+}

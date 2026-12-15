@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.mongo
 
+import com.damoreira.snodra.messaging.store.requireClaimOwner
 import com.mongodb.client.model.Accumulators
 import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.Filters
@@ -143,7 +144,9 @@ internal class MongoSagaDispatchStore(private val mongo: MongoTemplate) : SagaDi
     }
 
     /** An upsert on `{_id, until < now}`: while a lease holds it collides with the existing `_id`, and the claim fails. */
-    override fun claimLease(sagaId: String, owner: String, until: Instant, now: Instant): Boolean = try {
+    override fun claimLease(sagaId: String, owner: String, until: Instant, now: Instant): Boolean = requireClaimOwner(owner).let { leased(sagaId, owner, until, now) }
+
+    private fun leased(sagaId: String, owner: String, until: Instant, now: Instant): Boolean = try {
         translated {
             leases.updateOne(
                 Filters.and(Filters.eq("_id", sagaId), Filters.lt("until", Date.from(now))),
@@ -157,10 +160,12 @@ internal class MongoSagaDispatchStore(private val mongo: MongoTemplate) : SagaDi
     }
 
     override fun renewLease(sagaId: String, owner: String, until: Instant): Boolean = translated {
+        requireClaimOwner(owner)
         leases.updateOne(Filters.and(Filters.eq("_id", sagaId), Filters.eq("owner", owner)), Updates.set("until", Date.from(until))).matchedCount == 1L
     }
 
     override fun releaseLease(sagaId: String, owner: String) {
+        requireClaimOwner(owner)
         translated { leases.deleteOne(Filters.and(Filters.eq("_id", sagaId), Filters.eq("owner", owner))) }
     }
 
@@ -203,6 +208,7 @@ internal class MongoDeadlineStore(private val mongo: MongoTemplate) : DeadlineSt
         translated { collection.updateOne(Filters.and(Filters.eq("_id", id), scheduled()), finish(DeadlineStatus.FIRED, now)).modifiedCount == 1L }
 
     override fun claimDue(owner: String, now: Instant, leaseUntil: Instant): DeadlineDocument? = translated {
+        requireClaimOwner(owner)
         val at = Date.from(now)
         collection.findOneAndUpdate(
             Filters.and(scheduled(), Filters.lte("dueAt", at), Filters.or(Filters.eq("claimedUntil", null), Filters.lt("claimedUntil", at))),

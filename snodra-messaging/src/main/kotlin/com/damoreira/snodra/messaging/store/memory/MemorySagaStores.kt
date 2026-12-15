@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.store.memory
 
+import com.damoreira.snodra.messaging.store.requireClaimOwner
 import com.damoreira.snodra.messaging.saga.DeadlineDocument
 import com.damoreira.snodra.messaging.saga.DeadlineStatus
 import com.damoreira.snodra.messaging.saga.DispatchKind
@@ -127,6 +128,7 @@ internal class MemorySagaDispatchStore(private val store: MemoryMessageStore) : 
     override fun clearNotice(id: String) = update(id) { it.copy(noticePending = null, noticeAttempts = null, noticeNextAt = null) }
 
     override fun claimLease(sagaId: String, owner: String, until: Instant, now: Instant): Boolean = store.locked {
+        requireClaimOwner(owner)
         val leases = leases()
         val current = leases.get(sagaId)
         if (current != null && !current.until.isBefore(now)) return@locked false
@@ -135,6 +137,7 @@ internal class MemorySagaDispatchStore(private val store: MemoryMessageStore) : 
     }
 
     override fun renewLease(sagaId: String, owner: String, until: Instant): Boolean = store.locked {
+        requireClaimOwner(owner)
         val leases = leases()
         if (leases.get(sagaId)?.owner != owner) return@locked false
         leases.put(sagaId, DispatchLease(owner, until))
@@ -142,6 +145,7 @@ internal class MemorySagaDispatchStore(private val store: MemoryMessageStore) : 
     }
 
     override fun releaseLease(sagaId: String, owner: String) = store.locked {
+        requireClaimOwner(owner)
         val leases = leases()
         if (leases.get(sagaId)?.owner == owner) leases.delete(sagaId)
         Unit
@@ -187,6 +191,7 @@ internal class MemoryDeadlineStore(private val store: MemoryMessageStore) : Dead
     }
 
     override fun claimDue(owner: String, now: Instant, leaseUntil: Instant): DeadlineDocument? = store.locked {
+        requireClaimOwner(owner)
         val view = view()
         val due = view.values().filter { scheduled(it) && !it.dueAt.isAfter(now) && (it.claimedUntil == null || it.claimedUntil.isBefore(now)) }
             .minWithOrNull(compareBy({ it.dueAt }, { it.id })) ?: return@locked null

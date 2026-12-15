@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.mongo
 
+import com.damoreira.snodra.messaging.store.requireClaimOwner
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.Projections
@@ -35,6 +36,7 @@ internal class MongoOutboxStore(private val mongo: MongoTemplate, private val cl
     }
 
     override suspend fun claim(owner: String, lease: Duration, limit: Int): List<OutboxEntry> {
+        requireClaimOwner(owner)
         val won = LinkedHashMap<String, Document>()
         while (won.size < limit) {
             val candidates = collection.find(Filters.and(unfinished(), claimableBy(owner), Filters.nin("_id", won.keys)))
