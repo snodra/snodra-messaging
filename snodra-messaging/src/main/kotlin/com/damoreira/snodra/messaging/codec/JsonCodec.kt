@@ -130,12 +130,12 @@ class JsonCodec(val mapper: JsonMapper = defaultMapper()) {
             addDeserializer(UInt::class.java, StrictInteger(UInt::class.java, BigInteger.ZERO, BigInteger.valueOf(UInt.MAX_VALUE.toLong())) { it.toLong().toUInt() })
             addDeserializer(UShort::class.java, StrictInteger(UShort::class.java, BigInteger.ZERO, BigInteger.valueOf(UShort.MAX_VALUE.toLong())) { it.toInt().toUShort() })
             addDeserializer(UByte::class.java, StrictInteger(UByte::class.java, BigInteger.ZERO, BigInteger.valueOf(UByte.MAX_VALUE.toLong())) { it.toInt().toUByte() })
-            addDeserializer(LongArray::class.java, StrictArray(LongArray::class.java, ::LongArray) { p, c -> strictLong(p, c, Long.MIN_VALUE, Long.MAX_VALUE) }.of { it.toLongArray() })
-            addDeserializer(IntArray::class.java, StrictArray(IntArray::class.java, ::IntArray) { p, c -> strictLong(p, c, Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt() }.of { it.toIntArray() })
-            addDeserializer(ShortArray::class.java, StrictArray(ShortArray::class.java, ::ShortArray) { p, c -> strictLong(p, c, Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong()).toShort() }.of { it.toShortArray() })
-            addDeserializer(DoubleArray::class.java, StrictArray(DoubleArray::class.java, ::DoubleArray) { p, c -> strictDouble(p, c, Double::class.java) }.of { it.toDoubleArray() })
-            addDeserializer(FloatArray::class.java, StrictArray(FloatArray::class.java, ::FloatArray) { p, c -> strictDouble(p, c, Float::class.java).toFloat().also { f -> if (!f.isFinite()) c.reportInputMismatch<Unit>(Float::class.java, "%s is outside the range of Float", p.string) } }.of { it.toFloatArray() })
-            addDeserializer(BooleanArray::class.java, StrictArray(BooleanArray::class.java, ::BooleanArray) { p, c -> strictBoolean(p, c) }.of { it.toBooleanArray() })
+            addDeserializer(LongArray::class.java, StrictArray(LongArray::class.java) { p, c -> strictLong(p, c, Long.MIN_VALUE, Long.MAX_VALUE) }.of { it.toLongArray() })
+            addDeserializer(IntArray::class.java, StrictArray(IntArray::class.java) { p, c -> strictLong(p, c, Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt() }.of { it.toIntArray() })
+            addDeserializer(ShortArray::class.java, StrictArray(ShortArray::class.java) { p, c -> strictLong(p, c, Short.MIN_VALUE.toLong(), Short.MAX_VALUE.toLong()).toShort() }.of { it.toShortArray() })
+            addDeserializer(DoubleArray::class.java, StrictArray(DoubleArray::class.java) { p, c -> strictDouble(p, c, Double::class.java) }.of { it.toDoubleArray() })
+            addDeserializer(FloatArray::class.java, StrictArray(FloatArray::class.java) { p, c -> strictDouble(p, c, Float::class.java).toFloat().also { f -> if (!f.isFinite()) c.reportInputMismatch<Unit>(Float::class.java, "%s is outside the range of Float", p.string) } }.of { it.toFloatArray() })
+            addDeserializer(BooleanArray::class.java, StrictArray(BooleanArray::class.java) { p, c -> strictBoolean(p, c) }.of { it.toBooleanArray() })
             addSerializer(DoubleArray::class.java, FiniteDoubles)
             addSerializer(FloatArray::class.java, FiniteFloats)
             addDeserializer(String::class.java, StrictString)
@@ -210,7 +210,7 @@ private fun strictBoolean(p: JsonParser, ctxt: DeserializationContext): Boolean 
 }
 
 /** A JSON array whose every item [item] reads strictly (no null item, no single value taken as an array). */
-private class StrictArray<T : Any, E>(type: Class<T>, @Suppress("unused") private val empty: (Int) -> T, private val item: (JsonParser, DeserializationContext) -> E) :
+private class StrictArray<T : Any, E>(type: Class<T>, private val item: (JsonParser, DeserializationContext) -> E) :
     StdDeserializer<T>(type) {
     private var build: (List<E>) -> T = { error("no builder") }
 
