@@ -57,7 +57,10 @@ import com.damoreira.snodra.server.v1.ResetTarget as WireTarget
  * this instance holds, which is answered at once, and the dead-letter requests while a reset of the processor executes here:
  * the list is read beside it, a retry, retry-all or discard is refused LOCKED at once. A prepare or
  * renewal with a lease under [MIN_RESET_LEASE_MS] is INVALID. A reset needs the event store's capability `replay`: without it a
- * prepare or an execute is refused UNSUPPORTED before anything changes (the processor keeps its subscription). A reset executes
+ * prepare or an execute is refused UNSUPPORTED before anything changes (the processor keeps its subscription). A prepare waits
+ * at most [PREPARE_BOUND] for the consumer to stop (the record in hand finished, a handler still running after
+ * [PREPARE_CANCEL_AFTER] cancelled): it answers ok only when nothing runs any more, else FAILED "the subscription did not stop
+ * within 8s", keeping the lock (the reset's finish or its lease running out releases it). A reset executes
  * here only for an operation this instance holds, through the event store's [com.damoreira.snodra.messaging.eventstore.SubscriptionAdmin]:
  * 1. the event store plans where the target moves each segment (positions it does not have are INVALID), 2. nobody may read
  *    the subscription (SUBSCRIBERS_ACTIVE otherwise), 3. a range `[target, before)` per segment the plan moves back (by the
@@ -274,11 +277,20 @@ class ProcessorControl(
                 lock.by?.let { "operation ${it.id} holds the lock of processor $processor until ${it.leaseUntil}" } ?: "another operation holds the lock of processor $processor",
             )
             Lock.Taken -> {
-                synchronized(slot) {
+                val stopped = synchronized(slot) {
                     slot.held = Held(op, lease)
                     slot.consumer.operationId = op
-                    if (slot.consumer.isRunning) slot.consumer.stop() // finishes the record in hand, acknowledges it, leaves the subscription
                     slot.changes++
+                    // Finishes the record in hand, acknowledges it, leaves the subscription: within the bound, or never "prepared".
+                    slot.consumer.stopWithin(PREPARE_BOUND, PREPARE_CANCEL_AFTER)
+                }
+                if (!stopped) {
+                    // The lock stays taken: the reset's finish or its lease running out releases it, and the consumer resumes then.
+                    return refused(
+                        request, ControlRefusal.CONTROL_REFUSAL_FAILED,
+                        "the subscription did not stop within ${DurationText.of(PREPARE_BOUND)}: the handler of the record in hand of processor " +
+                            "$processor is still running (it ignored its cancellation); operation $op keeps the lock",
+                    )
                 }
                 ok(request, "stopped, left the subscription ${slot.consumer.subscription}")
             }
@@ -677,6 +689,15 @@ class ProcessorControl(
 
         /** `pausedBy` of a pause made through [pause] / [resume] on this instance. */
         const val LOCAL = "local"
+
+        /**
+         * How long a prepare waits for the consumer to stop: the hub gives up on a control request after its control timeout (10 s by
+         * default), so 8 s leaves 2 s for the answer to reach it.
+         */
+        val PREPARE_BOUND: Duration = Duration.ofSeconds(8)
+
+        /** A handler of the record in hand still running this long into a prepare is cancelled (its thread interrupted). */
+        val PREPARE_CANCEL_AFTER: Duration = Duration.ofSeconds(5)
 
         /** The shortest lease a `ResetPrepare` may ask for (the hub asks for 30 s): a shorter one would lapse before anything happened. */
         const val MIN_RESET_LEASE_MS = 1000L

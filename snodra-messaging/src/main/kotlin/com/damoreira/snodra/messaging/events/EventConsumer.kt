@@ -184,6 +184,7 @@ class EventConsumer(
         }
         thread = null
         readerDied = false
+        cancelled = false
         assignedOnce = false
         rebalancing = false
         started = true
@@ -264,6 +265,44 @@ class EventConsumer(
         }
         thread = null
     }
+
+    /**
+     * Stops reading (a reset's prepare) and waits at most [bound] for the reader to end, the record in hand finished: true when
+     * nothing of this processor runs any more, false when a handler is still running at [bound]. A handler still running after
+     * [cancelAfter] is cancelled (its thread interrupted: its transaction rolls back and the record stays unacknowledged); one
+     * that ignores the cancellation keeps running, and the reader is kept (a later [start] waits for it, never runs a second
+     * one beside it). A reader left from an earlier stop counts too.
+     */
+    @Synchronized
+    fun stopWithin(bound: Duration, cancelAfter: Duration): Boolean {
+        val until = System.nanoTime() + bound.toNanos()
+        if (running.compareAndSet(true, false)) {
+            job?.cancel()
+            job = null
+        }
+        val reader = thread ?: return true
+        if (reader === Thread.currentThread()) return false
+        reader.join(minOf(cancelAfter, bound).toMillis().coerceAtLeast(1))
+        if (reader.isAlive && handling) {
+            log.warn("Event processor {}: the handler of the record in hand still runs after {}: cancelling it", processor, DurationText.of(cancelAfter))
+            cancelled = true
+            reader.interrupt()
+        }
+        val left = TimeUnit.NANOSECONDS.toMillis(until - System.nanoTime())
+        if (left > 0) reader.join(left)
+        if (reader.isAlive) {
+            log.warn("Event processor {} did not stop within {}: a handler is still running", processor, DurationText.of(bound))
+            return false
+        }
+        thread = null
+        return true
+    }
+
+    /** Whether the reader is inside a record's handling now (only then may [stopWithin] cancel it). */
+    @Volatile private var handling = false
+
+    /** [stopWithin] cancelled the handler in hand: its failure leaves the record unacknowledged, never a dead letter. */
+    @Volatile private var cancelled = false
 
     override fun isRunning(): Boolean = running.get()
     override fun isAutoStartup(): Boolean = true
@@ -349,12 +388,19 @@ class EventConsumer(
                     }
                     delivered = true
                     try {
+                        handling = true
                         handle(sub, event)
                     } catch (e: Exception) {
-                        if (!running.get()) return Resubscribe.Ended.Stopped // stopping: not acknowledged, delivered again later
+                        if (!running.get()) {
+                            Thread.interrupted() // a cancellation of the handler ([stopWithin]) ends here: the close must not see it
+                            return Resubscribe.Ended.Stopped // stopping: not acknowledged, delivered again later
+                        }
                         // The sink could not take it: not acknowledged, handed out again after the back-off.
                         sub.redeliver(event.segment, event.position)
                         delay(backOffMs)
+                    } finally {
+                        handling = false
+                        if (cancelled) Thread.interrupted() // a handler that swallowed its cancellation: the close must not see it
                     }
                 }
             }
@@ -493,6 +539,7 @@ class EventConsumer(
             } catch (e: Exception) {
                 failure = e
             }
+            if (cancelled) throw failure // cancelled by a reset's prepare: not acknowledged, delivered again after the reset
             if (attempts >= maxAttempts) break
             if (!pause(backOffMs)) throw failure // stopping: not acknowledged, delivered again after the restart or to the new owner
         }
