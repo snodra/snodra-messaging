@@ -49,7 +49,7 @@ sealed interface SubscriptionAdmission {
  *
  * A subscription query handler (`SubscriptionQuery<I, U>` -> `I`) answers only the initial request of a
  * subscription ([invokeQuery] with `subscriptionInitial`, the hub's `<id>#0`); a plain unary request for its type is
- * `INVALID_REQUEST` ("send it with QueryBus.subscribe"). [admitSubscription] runs the same pre-checks for the
+ * `INVALID_REQUEST` ("send it with queryBus.subscribe (mode SUBSCRIPTION)"). [admitSubscription] runs the same pre-checks for the
  * subscription request itself (`mode = SUBSCRIPTION`) and hands back the decoded query, which the connection keeps to
  * match the emitter's updates against.
  */
@@ -105,7 +105,7 @@ class HandlerInvoker(
         val handler = registry.queryHandler(type)
             ?: return SubscriptionAdmission.Rejected(InvocationResult.Failure(ErrorCode.INVALID_REQUEST, "no subscription handler for $type on this instance"))
         if (!handler.subscription) {
-            return SubscriptionAdmission.Rejected(InvocationResult.Failure(ErrorCode.INVALID_REQUEST, "handler ${handler.label} for $type is not a subscription query handler (it answers mode UNARY)"))
+            return SubscriptionAdmission.Rejected(InvocationResult.Failure(ErrorCode.INVALID_REQUEST, "handler ${handler.label} for $type is not a subscription query handler (it answers mode ${modeOf(handler)})"))
         }
         return when (val prepared = prepare(type, handler, payload, ctx, identity)) {
             is Prepared.Rejected -> SubscriptionAdmission.Rejected(prepared.failure)
@@ -150,7 +150,7 @@ class HandlerInvoker(
     ): InvocationResult.Failure? {
         val handler = registry.queryHandler(type)
         if (handler != null && !handler.streaming) {
-            return InvocationResult.Failure(ErrorCode.INVALID_REQUEST, "handler ${handler.label} for $type is not a streaming query handler (it answers mode UNARY)")
+            return InvocationResult.Failure(ErrorCode.INVALID_REQUEST, "handler ${handler.label} for $type is not a streaming query handler (it answers mode ${modeOf(handler)})")
         }
         return when (val prepared = prepare(type, handler, payload, ctx, identity)) {
             is Prepared.Rejected -> prepared.failure
@@ -209,10 +209,10 @@ class HandlerInvoker(
         subscriptionInitial: Boolean = false,
     ): InvocationResult {
         if (handler != null && handler.streaming) {
-            return InvocationResult.Failure(ErrorCode.INVALID_REQUEST, "$type is a streaming query: send it with QueryBus.stream (mode STREAMING)")
+            return InvocationResult.Failure(ErrorCode.INVALID_REQUEST, "$type is a streaming query: send it with queryBus.stream (mode STREAMING)")
         }
         if (handler != null && handler.subscription && !subscriptionInitial) {
-            return InvocationResult.Failure(ErrorCode.INVALID_REQUEST, "$type is a subscription query: send it with QueryBus.subscribe")
+            return InvocationResult.Failure(ErrorCode.INVALID_REQUEST, "$type is a subscription query: send it with queryBus.subscribe (mode SUBSCRIPTION)")
         }
         val message = when (val prepared = prepare(type, handler, payload, ctx, identity)) {
             is Prepared.Rejected -> return prepared.failure
@@ -242,6 +242,13 @@ class HandlerInvoker(
             isConstraintViolation(e) -> InvocationResult.Failure(ErrorCode.HANDLER_ERROR, e.message ?: e::class.simpleName.orEmpty(), violations(e))
             else -> InvocationResult.Failure(ErrorCode.HANDLER_ERROR, describe(e))
         }
+    }
+
+    /** The request mode [handler] serves, as the wrong-mode texts name it. */
+    private fun modeOf(handler: HandlerMethod) = when {
+        handler.streaming -> "STREAMING"
+        handler.subscription -> "SUBSCRIPTION"
+        else -> "UNARY"
     }
 
     private fun rejected(handler: HandlerMethod, code: ErrorCode, message: String): InvocationResult.Failure {

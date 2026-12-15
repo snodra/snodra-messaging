@@ -281,7 +281,7 @@ class HandlerInvokerTest {
         val result = invoker.invokeQuery("test.ExportRows", codec.encode(ExportRows(3)), ctx("test.ExportRows"), null)
         val failure = assertIs<InvocationResult.Failure>(result)
         assertEquals(ErrorCode.INVALID_REQUEST, failure.code)
-        assertEquals("test.ExportRows is a streaming query: send it with QueryBus.stream (mode STREAMING)", failure.message)
+        assertEquals("test.ExportRows is a streaming query: send it with queryBus.stream (mode STREAMING)", failure.message)
     }
 
     @Test fun `invokeStream checks RequiresAuthentication before the flow starts`() = runBlocking {
@@ -301,7 +301,7 @@ class HandlerInvokerTest {
         registry.register(WatchHandlers())
         val unary = assertIs<InvocationResult.Failure>(invoker.invokeQuery("test.WatchAccount", codec.encode(WatchAccount(7)), ctx("test.WatchAccount"), null))
         assertEquals(ErrorCode.INVALID_REQUEST, unary.code)
-        assertEquals("test.WatchAccount is a subscription query: send it with QueryBus.subscribe", unary.message)
+        assertEquals("test.WatchAccount is a subscription query: send it with queryBus.subscribe (mode SUBSCRIPTION)", unary.message)
         val initial = assertIs<InvocationResult.Success>(invoker.invokeQuery("test.WatchAccount", codec.encode(WatchAccount(7)), ctx("test.WatchAccount"), null, subscriptionInitial = true))
         assertEquals(Balance(70), codec.decode(initial.payload, Balance::class))
         val failed = assertIs<InvocationResult.Failure>(invoker.invokeQuery("test.WatchAccount", codec.encode(WatchAccount(-1)), ctx("test.WatchAccount"), null, subscriptionInitial = true))
@@ -326,6 +326,26 @@ class HandlerInvokerTest {
         val unary = assertIs<SubscriptionAdmission.Rejected>(invoker.admitSubscription("test.GetCount", codec.encode(GetCount("k")), ctx("test.GetCount"), null))
         assertEquals(ErrorCode.INVALID_REQUEST, unary.failure.code)
         assertTrue(unary.failure.message.contains("not a subscription query handler"), unary.failure.message)
+    }
+
+    @Test fun aWrongModeTextNamesTheHandlersRealMode() = runBlocking {
+        registry.register(object { @QueryHandler fun handle(query: GetCount): Count = Count(1) })
+        registry.register(RowsHandlers())
+        registry.register(WatchHandlers())
+        fun streamed(type: String, payload: Any) =
+            runBlocking { assertIs<InvocationResult.Failure>(invoker.invokeStream(type, codec.encode(payload), ctx(type), null) { error("no part") }).message }
+        fun admitted(type: String, payload: Any) =
+            assertIs<SubscriptionAdmission.Rejected>(invoker.admitSubscription(type, codec.encode(payload), ctx(type), null)).failure.message
+        val label = { type: String -> "handler ${registry.queryHandler(type)!!.label} for $type" }
+
+        assertEquals("${label("test.GetCount")} is not a streaming query handler (it answers mode UNARY)", streamed("test.GetCount", GetCount("k")))
+        assertEquals("${label("test.WatchAccount")} is not a streaming query handler (it answers mode SUBSCRIPTION)", streamed("test.WatchAccount", WatchAccount(1)))
+        assertEquals("${label("test.GetCount")} is not a subscription query handler (it answers mode UNARY)", admitted("test.GetCount", GetCount("k")))
+        assertEquals("${label("test.ExportRows")} is not a subscription query handler (it answers mode STREAMING)", admitted("test.ExportRows", ExportRows(1)))
+        val unary = assertIs<InvocationResult.Failure>(invoker.invokeQuery("test.WatchAccount", codec.encode(WatchAccount(7)), ctx("test.WatchAccount"), null))
+        assertEquals("test.WatchAccount is a subscription query: send it with queryBus.subscribe (mode SUBSCRIPTION)", unary.message)
+        val stream = assertIs<InvocationResult.Failure>(invoker.invokeQuery("test.ExportRows", codec.encode(ExportRows(1)), ctx("test.ExportRows"), null))
+        assertEquals("test.ExportRows is a streaming query: send it with queryBus.stream (mode STREAMING)", stream.message)
     }
 
     @Test fun `admitSubscription checks RequiresAuthentication`() {
