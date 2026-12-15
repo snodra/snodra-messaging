@@ -69,7 +69,7 @@ class EventsAutoConfiguration {
     @ConditionalOnMissingBean
     fun deadLetters(properties: SnodraMessagingProperties, store: MessageStore, dispatcher: LocalEventDispatcher): DeadLetters {
         val mode = properties.events.deadLetter.mode
-        return DeadLetters(mode, store.deadLetters.takeIf { mode == DeadLetterMode.COLLECTION }, dispatcher)
+        return DeadLetters(mode, if (mode == DeadLetterMode.COLLECTION) deadLetterPort(store) else null, dispatcher)
     }
 
     /** What needs the event store too: the event bus, the relay, the processors and their control. */
@@ -108,7 +108,10 @@ class EventsAutoConfiguration {
         @ConditionalOnMissingBean
         @ConditionalOnProperty(prefix = "snodra.messaging.events.consumer", name = ["enabled"], havingValue = "true", matchIfMissing = true)
         fun processorControl(store: MessageStore, registry: HandlerRegistry, deadLetters: DeadLetters, events: EventStore) =
-            ProcessorControl(store.processorControl, registry, deadLetters, events)
+            ProcessorControl(
+                MessageStorePorts.port(store, "processor-control", "the event processors' pause, resume and reset need it: use a store that has it") { it.processorControl },
+                registry, deadLetters, events,
+            )
 
         /**
          * The event processors: one consumer per processor that runs here, each in the subscription
@@ -130,7 +133,7 @@ class EventsAutoConfiguration {
             val settings = properties.events
             val sink = when (settings.deadLetter.mode) {
                 DeadLetterMode.COLLECTION ->
-                    DeadLetterSink.Collection(store.deadLetters, DeadLetterFactory(settings.deadLetter.retention, clock.getIfAvailable { Clock.systemUTC() }))
+                    DeadLetterSink.Collection(deadLetterPort(store), DeadLetterFactory(settings.deadLetter.retention, clock.getIfAvailable { Clock.systemUTC() }))
                 DeadLetterMode.EVENT_STORE -> DeadLetterSink.EventStore(events)
                 DeadLetterMode.LOG -> DeadLetterSink.Log
             }
@@ -153,5 +156,29 @@ class EventsAutoConfiguration {
                 control = control.getIfAvailable(),
             )
         }
+    }
+}
+
+private fun deadLetterPort(store: MessageStore) =
+    MessageStorePorts.port(
+        store, "dead-letter",
+        "snodra.messaging.events.dead-letter.mode collection (the default) needs it: use a store that has it, or the mode event-store or log",
+    ) { it.deadLetters }
+
+/**
+ * The ports of a [MessageStore] a level-3 service needs (the processor control, and the dead letters in mode `collection`): a store
+ * whose port is missing or unsupported (reading it throws, a `TODO()` included) fails the startup naming the port and the store.
+ */
+internal object MessageStorePorts {
+    fun <T> port(store: MessageStore, port: String, why: String, read: (MessageStore) -> T): T = try {
+        read(store)
+    } catch (e: VirtualMachineError) {
+        throw e
+    } catch (e: Throwable) {
+        throw IllegalStateException(
+            "the message store '${store.name}' (${store::class.java.simpleName}) has no $port port " +
+                "(${e::class.java.simpleName}: ${e.message ?: ""}); $why",
+            e,
+        )
     }
 }
