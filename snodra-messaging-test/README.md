@@ -38,7 +38,7 @@ The test helpers of `snodra-messaging`, from a unit test without Docker to a ser
 ## Install
 
 ```gradle-kotlin-dsl
-val snodraVersion = "0.11.1"
+val snodraVersion = "0.12.0"
 
 dependencies {
     testImplementation("com.damoreira.snodra:snodra-messaging-test:$snodraVersion")

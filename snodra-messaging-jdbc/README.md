@@ -26,7 +26,7 @@ the service's own transaction. One module, one dialect per database (`PostgresDi
 ## Install
 
 ```gradle-kotlin-dsl
-val snodraVersion = "0.11.1"
+val snodraVersion = "0.12.0"
 
 dependencies {
     implementation("com.damoreira.snodra:snodra-messaging:$snodraVersion")

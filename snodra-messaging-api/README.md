@@ -27,7 +27,7 @@ the services that call it get the types and nothing else; the starter, `snodra-m
 ## Install
 
 ```gradle-kotlin-dsl
-val snodraVersion = "0.11.1"
+val snodraVersion = "0.12.0"
 
 dependencies {
     api("com.damoreira.snodra:snodra-messaging-api:$snodraVersion")
