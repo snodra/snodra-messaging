@@ -12,7 +12,11 @@ import com.damoreira.snodra.messaging.hub.SubscriptionRegistry
 import com.damoreira.snodra.messaging.security.RolesClaim
 import com.damoreira.snodra.messaging.security.ForwardedIdentityResolver
 import com.damoreira.snodra.messaging.store.MessageStore
+import com.damoreira.snodra.messaging.tracing.MicrometerRequestSpans
+import com.damoreira.snodra.messaging.tracing.OtelRequestSpans
+import com.damoreira.snodra.messaging.tracing.RequestSpans
 import com.damoreira.snodra.messaging.tracing.TraceHeaders
+import com.damoreira.snodra.messaging.hub.HubProtocol
 import io.micrometer.tracing.Tracer
 import io.micrometer.tracing.propagation.Propagator
 import org.springframework.beans.factory.ListableBeanFactory
@@ -114,6 +118,19 @@ class SnodraMessagingAutoConfiguration {
         @ConditionalOnMissingBean
         fun traceHeaders(propagator: ObjectProvider<Propagator>, tracer: ObjectProvider<Tracer>) =
             TraceHeaders(propagator.ifAvailable, tracer.ifAvailable)
+
+        /**
+         * One server span per handled hub request: with OpenTelemetry (an `OpenTelemetry` bean and the Micrometer bridge) from a
+         * tracer of instrumentation scope `snodra`, else on the application's Micrometer tracer; none without tracing.
+         */
+        @Bean
+        @ConditionalOnMissingBean
+        fun requestSpans(tracer: ObjectProvider<Tracer>, propagator: ObjectProvider<Propagator>, beans: ListableBeanFactory): RequestSpans {
+            OpenTelemetrySupport.requestSpans(beans)?.let { return it }
+            val t = tracer.ifAvailable ?: return RequestSpans.NONE
+            val p = propagator.ifAvailable ?: return RequestSpans.NONE
+            return MicrometerRequestSpans(t, p)
+        }
     }
 
     /**
@@ -220,4 +237,23 @@ internal object HubTokenKeys {
     )
 
     fun matches(key: String?): Boolean = key?.lowercase()?.filter { it.isLetterOrDigit() } in secrets
+}
+
+/** Keeps the optional OpenTelemetry classes off the class-loading path when they are not on the runtime classpath. */
+private object OpenTelemetrySupport {
+    private val available: Boolean = try {
+        Class.forName("io.opentelemetry.api.OpenTelemetry")
+        Class.forName("io.micrometer.tracing.otel.bridge.OtelTracer")
+        true
+    } catch (_: ClassNotFoundException) {
+        false
+    } catch (_: LinkageError) {
+        false
+    }
+
+    fun requestSpans(beans: ListableBeanFactory): RequestSpans? {
+        if (!available) return null
+        val openTelemetry = beans.getBeanProvider(io.opentelemetry.api.OpenTelemetry::class.java).ifAvailable ?: return null
+        return OtelRequestSpans.of(openTelemetry, HubProtocol.CLIENT_VERSION.substringAfter('/'))
+    }
 }

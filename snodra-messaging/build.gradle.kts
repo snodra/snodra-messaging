@@ -37,6 +37,9 @@ dependencies {
     implementation(libs.spring.security.oauth2.resource.server)
     implementation(libs.spring.security.oauth2.jose)
     compileOnly(libs.micrometer.tracing)
+    // optional: with OpenTelemetry the request spans get the instrumentation scope `snodra`
+    compileOnly("io.micrometer:micrometer-tracing-bridge-otel")
+    compileOnly("io.opentelemetry:opentelemetry-api")
     compileOnly("io.micrometer:micrometer-core") // optional: the messaging, saga and hub client meters exist only when a registry does
     compileOnly("org.springframework.boot:spring-boot-actuator") // optional: HubTokenSanitizingConfiguration masks the hub token in configprops/env
     compileOnly("jakarta.validation:jakarta.validation-api") // optional: violation messages go into HANDLER_ERROR details when present
@@ -45,6 +48,8 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-actuator")
     testImplementation("io.micrometer:micrometer-core")
     testImplementation(libs.micrometer.tracing) // TraceFloorTest: with tracing present the propagator decides
+    testImplementation("io.micrometer:micrometer-tracing-bridge-otel") // RequestSpanTest: the server span of a handled request
+    testImplementation("io.opentelemetry:opentelemetry-sdk-trace")
     testImplementation("org.springframework.boot:spring-boot-micrometer-metrics") // Boot's registry in the end-to-end applications
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.mockk)

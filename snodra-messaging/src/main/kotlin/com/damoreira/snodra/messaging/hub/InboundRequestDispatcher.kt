@@ -18,6 +18,7 @@ import com.damoreira.snodra.messaging.security.SecurityContextElement
 import com.damoreira.snodra.messaging.security.ForwardedToken
 import com.damoreira.snodra.messaging.eventstore.EventHeaders
 import com.damoreira.snodra.messaging.tracing.CorrelationContext
+import com.damoreira.snodra.messaging.tracing.RequestSpans
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import org.springframework.security.core.context.SecurityContext
@@ -44,10 +45,15 @@ class InboundRequestDispatcher(
     private val invoker: HandlerInvoker,
     private val identities: ForwardedIdentityResolver,
     @Suppress("unused") private val codec: JsonCodec,
+    /** One server span per handled request, named after its type ([RequestSpans]); none by default. */
+    private val spans: RequestSpans = RequestSpans.NONE,
 ) {
     private val log = LoggerFactory.getLogger(InboundRequestDispatcher::class.java)
 
-    suspend fun dispatch(req: Request): Reply {
+    suspend fun dispatch(req: Request): Reply =
+        spans.serve(req.type, req.headersMap, { reply: Reply -> if (reply.hasError()) reply.error.message else null }) { dispatchUnary(req) }
+
+    private suspend fun dispatchUnary(req: Request): Reply {
         val result = when (val caller = callerOf(req)) {
             is Caller.Rejected -> caller.failure
             is Caller.Resolved -> caller.run(req) { payload, ctx, identity ->
@@ -71,7 +77,10 @@ class InboundRequestDispatcher(
      * correlation context as a unary handler, each element goes to [emit] as a part, and the result is null (the
      * flow completed) or the `Error` that ends the stream.
      */
-    suspend fun dispatchStream(req: Request, emit: suspend (ByteArray) -> Unit): Error? {
+    suspend fun dispatchStream(req: Request, emit: suspend (ByteArray) -> Unit): Error? =
+        spans.serve(req.type, req.headersMap, { error: Error? -> error?.message }) { dispatchStreamed(req, emit) }
+
+    private suspend fun dispatchStreamed(req: Request, emit: suspend (ByteArray) -> Unit): Error? {
         val failure = when (val caller = callerOf(req)) {
             is Caller.Rejected -> caller.failure
             is Caller.Resolved -> caller.run(req) { payload, ctx, identity -> invoker.invokeStream(req.type, payload, ctx, identity, emit) }
@@ -87,7 +96,10 @@ class InboundRequestDispatcher(
      * error (the instance's subscription limit) or null is the result. Nothing is invoked: the initial result is answered
      * by the separate `<id>#0` request.
      */
-    suspend fun dispatchSubscription(req: Request, register: (query: Any) -> Error?): Error? {
+    suspend fun dispatchSubscription(req: Request, register: (query: Any) -> Error?): Error? =
+        spans.serve(req.type, req.headersMap, { error: Error? -> error?.message }) { admitSubscription(req, register) }
+
+    private suspend fun admitSubscription(req: Request, register: (query: Any) -> Error?): Error? {
         val failure = when (val caller = callerOf(req)) {
             is Caller.Rejected -> caller.failure
             is Caller.Resolved -> when (val admission = invoker.admitSubscription(req.type, req.payload.toByteArray(), caller.ctx, caller.identity)) {

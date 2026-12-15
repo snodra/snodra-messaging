@@ -22,6 +22,7 @@ import com.damoreira.snodra.messaging.hub.HubTokenProvider
 import com.damoreira.snodra.messaging.hub.TokenEndpoint
 import com.damoreira.snodra.messaging.hub.HubSettings
 import com.damoreira.snodra.messaging.hub.HubTargets
+import com.damoreira.snodra.messaging.tracing.RequestSpans
 import com.damoreira.snodra.messaging.hub.InboundRequestDispatcher
 import com.damoreira.snodra.messaging.hub.SubscriptionRegistry
 import com.damoreira.snodra.messaging.hub.Declared
@@ -107,8 +108,8 @@ class HubAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    fun inboundRequestDispatcher(invoker: HandlerInvoker, identities: ForwardedIdentityResolver, codec: JsonCodec) =
-        InboundRequestDispatcher(invoker, identities, codec)
+    fun inboundRequestDispatcher(invoker: HandlerInvoker, identities: ForwardedIdentityResolver, codec: JsonCodec, spans: ObjectProvider<RequestSpans>) =
+        InboundRequestDispatcher(invoker, identities, codec, spans.getIfAvailable { RequestSpans.NONE })
 
     @Bean
     @ConditionalOnMissingBean
