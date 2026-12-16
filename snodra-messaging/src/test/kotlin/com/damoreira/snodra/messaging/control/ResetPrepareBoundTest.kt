@@ -40,12 +40,14 @@ import kotlin.test.assertTrue
 
 /** A handler that blocks on [release]; [ignoresInterrupt]: it keeps blocking when its thread is interrupted (cancelled). */
 class BlockingHandler(private val ignoresInterrupt: Boolean) {
+    val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
     val entered = CountDownLatch(1)
     val release = CountDownLatch(1)
     val interrupted = AtomicBoolean(false)
     val returned = AtomicBoolean(false)
 
-    @EventHandler fun on(@Suppress("UNUSED_PARAMETER") event: Happened) {
+    @EventHandler fun on(event: Happened) {
+        seen += event.id
         entered.countDown()
         try {
             while (true) {
@@ -69,7 +71,7 @@ class BlockingHandler(private val ignoresInterrupt: Boolean) {
  */
 class ResetPrepareBoundTest {
     private val codec = JsonCodec()
-    private val events = MemoryEventStore()
+    private val events = MemoryEventStore(com.damoreira.snodra.messaging.eventstore.memory.MemoryEventStoreSettings(segments = 1))
     private val store = MemoryMessageStore()
     private var processors: EventProcessors? = null
 
@@ -77,10 +79,14 @@ class ResetPrepareBoundTest {
         processors?.let { runCatching { it.stop() } }
     }
 
-    private fun start(handler: Any): ProcessorControl {
+    private fun start(
+        handler: Any,
+        sagas: com.damoreira.snodra.messaging.saga.SagaStage = com.damoreira.snodra.messaging.saga.SagaStage.NONE,
+        controlLetters: com.damoreira.snodra.messaging.store.DeadLetterStore = store.deadLetters,
+    ): ProcessorControl {
         val registry = HandlerRegistry(MessageTypeResolver("test")).also { it.register(handler) }
-        val dispatcher = LocalEventDispatcher(registry, HandlerInvoker(registry, codec), store)
-        val control = ProcessorControl(store.processorControl, registry, DeadLetters(DeadLetterMode.COLLECTION, store.deadLetters, dispatcher), events)
+        val dispatcher = LocalEventDispatcher(registry, HandlerInvoker(registry, codec), store, sagas)
+        val control = ProcessorControl(store.processorControl, registry, DeadLetters(DeadLetterMode.COLLECTION, controlLetters, dispatcher), events)
         processors = EventProcessors(
             dispatcher,
             consumerFor = { processor ->
@@ -107,6 +113,57 @@ class ResetPrepareBoundTest {
         control.handle(request) { answer.complete(it) }
         val reply = answer.get(20, TimeUnit.SECONDS)
         return reply to (System.nanoTime() - began) / 1_000_000
+    }
+
+    private fun finish(control: ProcessorControl, op: String): ControlReply {
+        val request = ControlRequest.newBuilder().setControlId(UUID.randomUUID().toString()).setProcessor("default")
+            .setResetFinish(com.damoreira.snodra.server.v1.ResetFinish.newBuilder().setOperationId(op)).build()
+        val answer = CompletableFuture<ControlReply>()
+        control.handle(request) { answer.complete(it) }
+        return answer.get(20, TimeUnit.SECONDS)
+    }
+
+    /** A saga stage whose first run of each event blocks until it is cancelled; later runs return at once. */
+    private class BlockingSagas : com.damoreira.snodra.messaging.saga.SagaStage {
+        val runs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val entered = CountDownLatch(1)
+        override fun interested(type: String) = type == "test.Happened"
+        override fun eventTypes() = setOf("test.Happened")
+        override fun process(type: String, payload: ByteArray, ctx: com.damoreira.snodra.messaging.MessageContext): Boolean {
+            runs += ctx.messageId
+            if (runs.count { it == ctx.messageId } == 1) {
+                entered.countDown()
+                Thread.sleep(60_000) // interrupted by the prepare's cancellation
+            }
+            return true
+        }
+    }
+
+    /** Important 1: a saga stage cancelled by a prepare, at max-attempts 1, is neither given up nor acknowledged. */
+    @Test
+    fun aCancelledSagaStageOfASequencedRecordIsNotAcknowledged() {
+        val sagas = BlockingSagas()
+        val projection = object { @EventHandler fun on(@Suppress("UNUSED_PARAMETER") event: Happened) = Unit }
+        // The key's head letter is parked before the processor starts: e-1 at position 1 is SEQUENCED behind it.
+        val head = DeadLetterFactory(Duration.ofDays(1)).letter(
+            "default", "snodra.events",
+            com.damoreira.snodra.messaging.eventstore.Delivery("0", "0", "k", mapOf(EventHeaders.TYPE to "test.Happened", EventHeaders.ID to "e-0"), "{}".toByteArray(), 0),
+            com.damoreira.snodra.messaging.deadletter.DeadLetterReason.HANDLER_FAILED, com.damoreira.snodra.messaging.deadletter.DeadLetterError("Boom", "boom"), 1,
+        )
+        runBlocking { store.deadLetters.park(head) }
+        publish("e-0")
+        publish("e-1")
+        val control = start(projection, sagas)
+        assertTrue(sagas.entered.await(10, TimeUnit.SECONDS), "the saga stage of e-1 runs")
+
+        val (reply, _) = prepare(control, "op-saga")
+        assertTrue(reply.hasOk(), "the cancelled stage returned within 8 s: ${reply.refused.message}")
+        val sequenced = com.damoreira.snodra.messaging.store.DeadLetterStore.id("default", "snodra.events", "0", "1")
+        assertFalse(runBlocking { store.deadLetters.exists(sequenced) }, "not parked: the record stays unacknowledged")
+
+        assertTrue(finish(control, "op-saga").hasOk())
+        await().atMost(Duration.ofSeconds(10)).until { sagas.runs.count { it == "e-1" } >= 2 }
+        await().atMost(Duration.ofSeconds(10)).until { runBlocking { store.deadLetters.exists(sequenced) } }
     }
 
     @Test

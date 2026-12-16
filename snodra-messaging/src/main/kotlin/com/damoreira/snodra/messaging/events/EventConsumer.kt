@@ -507,6 +507,7 @@ class EventConsumer(
                 dispatcher.runStage2(type, record.payload, ctx)
                 return
             } catch (e: Exception) {
+                if (cancelled) throw e // cancelled by a reset's prepare: not acknowledged, delivered again after the reset
                 if (attempts >= maxAttempts) {
                     failedTotal.incrementAndGet()
                     failing(e, null)
