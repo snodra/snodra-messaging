@@ -191,6 +191,22 @@ class ResetPrepareBoundTest {
         }
     }
 
+    /** Minor 1: a reader that outlived its stop takes no buffered record after the ignored cancellation returns. */
+    @Test
+    fun aReaderThatOutlivedItsStopTakesNoMoreRecords() {
+        val handler = BlockingHandler(ignoresInterrupt = true)
+        val control = start(handler)
+        publish("e-1")
+        publish("e-2")
+        assertTrue(handler.entered.await(10, TimeUnit.SECONDS), "the handler is running")
+        val (reply, _) = prepare(control, "op-outlived")
+        assertEquals(ControlRefusal.CONTROL_REFUSAL_FAILED, reply.refused.code)
+        handler.release.countDown()
+        await().atMost(Duration.ofSeconds(10)).until { handler.returned.get() }
+        Thread.sleep(1_000)
+        assertEquals(listOf("e-1"), handler.seen.toList(), "the buffered e-2 is not handled while the lock is held")
+    }
+
     @Test
     fun aResetPrepareRefusesWhileTheHandlerRuns() {
         val handler = BlockingHandler(ignoresInterrupt = true)

@@ -365,6 +365,8 @@ class EventConsumer(
     private suspend fun readSubscription(sub: Subscription): Resubscribe.Ended {
         var delivered = false
         while (true) {
+            // A reader that outlived its stop (a handler that ignored its cancellation) takes nothing more, buffered records included.
+            if (!running.get()) return Resubscribe.Ended.Stopped
             val event = try {
                 sub.next()
             } catch (e: CancellationException) {
