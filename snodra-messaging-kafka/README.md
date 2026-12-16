@@ -27,7 +27,7 @@ into the service's events (`snodra.messaging.external.kafka.sources.<name>`), wh
 ## Install
 
 ```gradle-kotlin-dsl
-val snodraVersion = "0.13.0"
+val snodraVersion = "0.13.1"
 
 dependencies {
     implementation("com.damoreira.snodra:snodra-messaging:$snodraVersion")
