@@ -56,7 +56,7 @@ nothing it does not: the buses, the handlers, the stores and the tests.
 ## Install
 
 ```gradle-kotlin-dsl
-val snodraVersion = "0.13.1"
+val snodraVersion = "0.13.2"
 
 dependencies {
     implementation("com.damoreira.snodra:snodra-messaging:$snodraVersion")

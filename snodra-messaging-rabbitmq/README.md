@@ -26,7 +26,7 @@ streams as any other Snodra service on RabbitMQ Streams: the layout on the wire 
 ## Install
 
 ```gradle-kotlin-dsl
-val snodraVersion = "0.13.1"
+val snodraVersion = "0.13.2"
 
 dependencies {
     implementation("com.damoreira.snodra:snodra-messaging:$snodraVersion")
