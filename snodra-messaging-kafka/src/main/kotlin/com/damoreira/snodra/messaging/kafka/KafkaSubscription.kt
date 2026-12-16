@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.kafka
 
+import com.damoreira.snodra.messaging.eventstore.DecimalPositions
 import com.damoreira.snodra.messaging.eventstore.Delivery
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
 import com.damoreira.snodra.messaging.eventstore.SegmentOrder
@@ -120,7 +121,7 @@ internal class KafkaSubscription private constructor(
 
     override fun ack(segment: String, position: String) {
         val partition = segment.toIntOrNull() ?: throw EventStoreException.Invalid("segment \"$segment\" is not a partition")
-        val offset = position.toLongOrNull() ?: throw EventStoreException.Invalid("position \"$position\" is not an offset")
+        val offset = DecimalPositions.offset(position)
         belowHead(partition, offset)
         acked.merge(partition, offset + 1, ::maxOf)
     }
@@ -138,7 +139,7 @@ internal class KafkaSubscription private constructor(
 
     override fun redeliver(segment: String, position: String) {
         val partition = segment.toIntOrNull() ?: throw EventStoreException.Invalid("segment \"$segment\" is not a partition")
-        val offset = position.toLongOrNull() ?: throw EventStoreException.Invalid("position \"$position\" is not an offset")
+        val offset = DecimalPositions.offset(position)
         belowHead(partition, offset)
         lock.withLock {
             // A redelivery only moves back: the next position itself changes nothing, one ahead of it would skip the records between.

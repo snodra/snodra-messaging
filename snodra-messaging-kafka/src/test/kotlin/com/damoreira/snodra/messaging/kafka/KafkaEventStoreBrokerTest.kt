@@ -98,6 +98,13 @@ class KafkaEventStoreBrokerTest {
         assertTrue(twice is EventStoreException.Invalid, "1 and 01 name one partition: $twice")
         admin.apply(emptyList())
         assertEquals(listOf("0", "1"), admin.plan(ResetTarget.Earliest).map { it.segment })
+        store.publish(event(source, 7))
+        // "00" and "+0" would read as 0, a position the segments have: refused for their form, not their place.
+        for (position in listOf("007", "+5", "-1", "", "00", "+0")) {
+            val refused = runCatching { admin.plan(ResetTarget.Positions(mapOf("0" to position, "1" to position))) }.exceptionOrNull()
+            assertTrue(refused is EventStoreException.Invalid, "position \"$position\": $refused")
+        }
+        assertEquals(listOf("0", "0"), admin.plan(ResetTarget.Positions(mapOf("0" to "0", "1" to "0"))).map { it.from })
 
         val subscription = store.subscribe(spec)
         subscription.close()

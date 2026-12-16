@@ -137,6 +137,25 @@ class KafkaSubscriptionMockTest {
     }
 
     @Test
+    fun aPositionThatIsNotCanonicalIsRefused() = runBlocking {
+        val mock = Mock(timeouts = 0)
+        assignWithRecords(mock, 0L..4L)
+        val subscription = KafkaSubscription.start(spec, settings, mock)
+        assertEquals(SubscriptionEvent.Assigned(listOf("0", "1")), withTimeout(10_000) { subscription.next() })
+        repeat(2) { withTimeout(10_000) { subscription.next() } } // the next position is 2
+        for (position in listOf("007", "+5", "-1", "")) {
+            assertThrows(EventStoreException.Invalid::class.java, { subscription.ack("0", position) }, "ack $position")
+            assertThrows(EventStoreException.Invalid::class.java, { subscription.redeliver("0", position) }, "redeliver $position")
+        }
+        subscription.redeliver("0", "0") // accepted: back to 0
+        until("the seek applied") { mock.position(tp0) == 0L }
+        mock.schedulePollTask { (0L..4L).forEach { mock.addRecord(record(tp0, it)) } }
+        assertEquals("0", (withTimeout(10_000) { subscription.next() } as Delivery).position)
+        subscription.ack("0", "0") // accepted (the canonical "0")
+        subscription.close()
+    }
+
+    @Test
     fun anAckOrARedeliverAtOrPastTheHeadIsRefused() = runBlocking {
         val mock = Mock(timeouts = 0)
         assignWithRecords(mock, 0L..4L)

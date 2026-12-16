@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.kafka
 
+import com.damoreira.snodra.messaging.eventstore.DecimalPositions
 import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.eventstore.Capability
 import com.damoreira.snodra.messaging.eventstore.EventStore
@@ -111,9 +112,7 @@ class KafkaEventStore(private val settings: KafkaEventStoreSettings) : EventStor
 
     /** Offsets are decimal numbers; an event store without them throws [EventStoreException.Invalid] for a position that is none. */
     override fun compare(a: String, b: String): Int {
-        val x = a.toLongOrNull() ?: throw EventStoreException.Invalid("position \"$a\" is not an offset")
-        val y = b.toLongOrNull() ?: throw EventStoreException.Invalid("position \"$b\" is not an offset")
-        return x.compareTo(y)
+        return DecimalPositions.offset(a).compareTo(DecimalPositions.offset(b))
     }
 
     override fun close() {

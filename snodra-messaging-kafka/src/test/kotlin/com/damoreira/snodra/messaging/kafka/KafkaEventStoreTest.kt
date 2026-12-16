@@ -33,6 +33,12 @@ class KafkaEventStoreTest {
         assertEquals(0, store.compare("7", "7"))
         assertTrue(store.compare("100", "99") > 0)
         assertThrows(EventStoreException.Invalid::class.java) { store.compare("a", "1") }
+        assertEquals(0, store.compare("0", "0"))
+        for (position in listOf("007", "+5", "-1", "")) {
+            val refused = assertThrows(EventStoreException.Invalid::class.java) { store.compare(position, "7") }
+            assertEquals("invalid: position \"$position\" is not an offset (a decimal number from 0 to 9223372036854775807, no leading zero)", refused.message)
+            assertThrows(EventStoreException.Invalid::class.java) { store.compare("7", position) }
+        }
     }
 
     @Test

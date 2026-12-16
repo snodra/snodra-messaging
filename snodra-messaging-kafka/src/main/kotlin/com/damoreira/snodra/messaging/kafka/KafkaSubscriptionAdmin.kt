@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.kafka
 
+import com.damoreira.snodra.messaging.eventstore.DecimalPositions
 import com.damoreira.snodra.messaging.DurationText
 import com.damoreira.snodra.messaging.eventstore.EventStoreException
 import com.damoreira.snodra.messaging.eventstore.ReplayRange
@@ -62,8 +63,8 @@ internal class KafkaSubscriptionAdmin(
                 val wanted = LinkedHashMap<TopicPartition, Long>()
                 for ((segment, position) in target.positions) {
                     val tp = segment.toIntOrNull()?.let(known::get) ?: throw EventStoreException.Invalid("$topic has no segment $segment")
-                    val offset = position.toLongOrNull() ?: throw EventStoreException.Invalid("position $position of segment $segment is not an offset")
-                    if (offset < 0) throw EventStoreException.Invalid("position $offset of segment $segment is negative")
+                    val offset = DecimalPositions.parseOrNull(position)
+                        ?: throw EventStoreException.Invalid("position \"$position\" of segment $segment is not an offset (a decimal number from 0 to ${Long.MAX_VALUE}, no leading zero)")
                     if (offset > high.getValue(tp)) throw EventStoreException.Invalid("position $offset of segment $segment is past its head ${high.getValue(tp)}")
                     // "1" and "01" are one partition: a partition named twice, as the core refuses it.
                     if (wanted.put(tp, offset) != null) throw EventStoreException.Invalid("the target names segment ${tp.partition()} twice")
@@ -84,7 +85,7 @@ internal class KafkaSubscriptionAdmin(
         for (range in ranges) {
             if (range.source != topic) throw EventStoreException.Invalid("segment ${range.segment} is of ${range.source}, not of $topic")
             val tp = range.segment.toIntOrNull()?.let(partitions::get) ?: throw EventStoreException.Invalid("$topic has no segment ${range.segment}")
-            val offset = range.from.toLongOrNull()?.takeIf { it >= 0 } ?: throw EventStoreException.Invalid("position ${range.from} of segment ${range.segment} is not an offset")
+            val offset = DecimalPositions.parseOrNull(range.from) ?: throw EventStoreException.Invalid("position ${range.from} of segment ${range.segment} is not an offset")
             if (moves.put(tp, OffsetAndMetadata(offset)) != null) throw EventStoreException.Invalid("segment ${range.segment} is moved twice")
         }
         val members = membersOf(a)
