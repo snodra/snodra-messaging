@@ -30,9 +30,10 @@ class RabbitEventStoreTest {
     @Test
     fun aPositionAboveTheLongBoundIsInvalid() = runBlocking {
         assertEquals(0, store.compare("9223372036854775807", "9223372036854775807"))
-        for (position in listOf("9223372036854775808", "18446744073709551615", "-1", "+5")) {
+        assertEquals(0, store.compare("0", "0"))
+        for (position in listOf("9223372036854775808", "18446744073709551615", "-1", "+5", "007", "00", "")) {
             val refused = assertThrows(EventStoreException.Invalid::class.java) { store.compare(position, "1") }
-            assertEquals("invalid: position \"$position\" is not an offset (a decimal number from 0 to 9223372036854775807)", refused.message)
+            assertEquals("invalid: position \"$position\" is not an offset (a decimal number from 0 to 9223372036854775807, no leading zero)", refused.message)
             assertThrows(EventStoreException.Invalid::class.java) { store.compare("1", position) }
         }
     }

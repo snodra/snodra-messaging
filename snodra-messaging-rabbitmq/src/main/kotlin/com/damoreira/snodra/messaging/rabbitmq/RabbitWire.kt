@@ -28,12 +28,15 @@ internal object RabbitWire {
     const val SINGLE_SEGMENT = "0"
 
     /**
-     * [position] as a stream offset: a decimal number from 0 to 2^63-1 (9223372036854775807), else [EventStoreException.Invalid].
-     * An offset is an unsigned 64-bit number on the wire, but no Snodra add-on accepts one above 2^63-1.
+     * [position] as a stream offset: a decimal number from 0 to 2^63-1 (9223372036854775807) without a leading zero (`0` itself
+     * excepted, so one offset has one text), else [EventStoreException.Invalid]. An offset is an unsigned 64-bit number on the
+     * wire, but no Snodra add-on accepts one above 2^63-1.
      */
     fun offset(position: String): Long =
-        position.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }?.toLongOrNull()
-            ?: throw EventStoreException.Invalid("position \"$position\" is not an offset (a decimal number from 0 to ${Long.MAX_VALUE})")
+        position.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } && (it == "0" || it[0] != '0') }?.toLongOrNull()
+            ?: throw EventStoreException.Invalid(
+                "position \"$position\" is not an offset (a decimal number from 0 to ${Long.MAX_VALUE}, no leading zero)",
+            )
 
     /** The client's own AMQP 1.0 codec, without dependencies (the one its `Client` uses by default). */
     val codec: Codec = InternalCodec()
