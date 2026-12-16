@@ -291,10 +291,12 @@ class EventConsumer(
         if (reader === Thread.currentThread()) return false
         val toCancel = TimeUnit.NANOSECONDS.toMillis(minOf(cancelAt, until) - System.nanoTime())
         if (toCancel > 0) reader.join(toCancel)
-        if (reader.isAlive && handling) {
-            log.warn("Event processor {}: the handler of the record in hand still runs: cancelling it", processor)
-            cancelled = true
-            reader.interrupt()
+        synchronized(handlingLock) {
+            if (reader.isAlive && handling) {
+                log.warn("Event processor {}: the handler of the record in hand still runs: cancelling it", processor)
+                cancelled = true
+                reader.interrupt()
+            }
         }
         val left = TimeUnit.NANOSECONDS.toMillis(until - System.nanoTime())
         if (left > 0) reader.join(left)
@@ -306,8 +308,11 @@ class EventConsumer(
         return true
     }
 
-    /** Whether the reader is inside a record's handling now (only then may [stopWithin] cancel it). */
+    /** Whether the reader is inside a record's handling now (only then may [stopWithin] cancel it); set under [handlingLock]. */
     @Volatile private var handling = false
+
+    /** Guards [handling] against [stopBy]'s interrupt: one that comes after the handling ended never reaches the reader. */
+    private val handlingLock = Any()
 
     /** [stopWithin] cancelled the handler in hand: its failure leaves the record unacknowledged, never a dead letter. */
     @Volatile private var cancelled = false
@@ -398,7 +403,7 @@ class EventConsumer(
                     }
                     delivered = true
                     try {
-                        handling = true
+                        synchronized(handlingLock) { handling = true }
                         handle(sub, event)
                     } catch (e: Exception) {
                         if (!running.get()) {
@@ -409,8 +414,11 @@ class EventConsumer(
                         sub.redeliver(event.segment, event.position)
                         delay(backOffMs)
                     } finally {
-                        handling = false
-                        if (cancelled) Thread.interrupted() // a handler that swallowed its cancellation: the close must not see it
+                        synchronized(handlingLock) {
+                            handling = false
+                            // A cancellation that came while or after the handler finished: the close must not see it.
+                            if (cancelled) Thread.interrupted()
+                        }
                     }
                 }
             }
