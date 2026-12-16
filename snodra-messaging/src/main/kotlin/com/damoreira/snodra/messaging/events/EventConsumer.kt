@@ -274,17 +274,25 @@ class EventConsumer(
      * one beside it). A reader left from an earlier stop counts too.
      */
     @Synchronized
-    fun stopWithin(bound: Duration, cancelAfter: Duration): Boolean {
-        val until = System.nanoTime() + bound.toNanos()
+    fun stopWithin(bound: Duration, cancelAfter: Duration): Boolean =
+        stopBy(System.nanoTime() + bound.toNanos(), System.nanoTime() + cancelAfter.toNanos(), bound)
+
+    /**
+     * [stopWithin] against deadlines in [System.nanoTime]: the reader must have ended by [until] (the bound counted from when the
+     * caller's request arrived), and a handler still running at [cancelAt] is cancelled. [bound] names the bound in the log.
+     */
+    @Synchronized
+    fun stopBy(until: Long, cancelAt: Long, bound: Duration): Boolean {
         if (running.compareAndSet(true, false)) {
             job?.cancel()
             job = null
         }
         val reader = thread ?: return true
         if (reader === Thread.currentThread()) return false
-        reader.join(minOf(cancelAfter, bound).toMillis().coerceAtLeast(1))
+        val toCancel = TimeUnit.NANOSECONDS.toMillis(minOf(cancelAt, until) - System.nanoTime())
+        if (toCancel > 0) reader.join(toCancel)
         if (reader.isAlive && handling) {
-            log.warn("Event processor {}: the handler of the record in hand still runs after {}: cancelling it", processor, DurationText.of(cancelAfter))
+            log.warn("Event processor {}: the handler of the record in hand still runs: cancelling it", processor)
             cancelled = true
             reader.interrupt()
         }

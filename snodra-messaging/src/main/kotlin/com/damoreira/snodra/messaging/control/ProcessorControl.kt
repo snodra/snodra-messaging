@@ -58,7 +58,7 @@ import com.damoreira.snodra.server.v1.ResetTarget as WireTarget
  * the list is read beside it, a retry, retry-all or discard is refused LOCKED at once. A prepare or
  * renewal with a lease under [MIN_RESET_LEASE_MS] is INVALID. A reset needs the event store's capability `replay`: without it a
  * prepare or an execute is refused UNSUPPORTED before anything changes (the processor keeps its subscription). A prepare waits
- * at most [PREPARE_BOUND] for the consumer to stop (the record in hand finished, a handler still running after
+ * at most [PREPARE_BOUND], counted from its arrival (a wait behind an earlier request and the lock's write included), for the consumer to stop (the record in hand finished, a handler still running after
  * [PREPARE_CANCEL_AFTER] cancelled): it answers ok only when nothing runs any more, else FAILED "the subscription did not stop
  * within 8s", keeping the lock (the reset's finish or its lease running out releases it). A reset executes
  * here only for an operation this instance holds, through the event store's [com.damoreira.snodra.messaging.eventstore.SubscriptionAdmin]:
@@ -186,9 +186,10 @@ class ProcessorControl(
             answer(refused(request, ControlRefusal.CONTROL_REFUSAL_UNKNOWN_PROCESSOR, "processor ${request.processor} does not run on this instance"))
             return
         }
+        val arrived = System.nanoTime() // a prepare's bound counts from here: a queue wait and the lock's write are part of it
         val queued = {
             try {
-                slot.queue.execute { answer(guarded(request) { act(slot, request) }) }
+                slot.queue.execute { answer(guarded(request) { act(slot, request, arrived) }) }
             } catch (_: RejectedExecutionException) {
                 answer(refused(request, ControlRefusal.CONTROL_REFUSAL_FAILED, "the event processors are stopping"))
             }
@@ -214,10 +215,10 @@ class ProcessorControl(
         }
     }
 
-    private fun act(slot: Slot, request: ControlRequest): ControlReply = when (request.actionCase) {
+    private fun act(slot: Slot, request: ControlRequest, arrived: Long = System.nanoTime()): ControlReply = when (request.actionCase) {
         ControlRequest.ActionCase.PAUSE -> { setPaused(slot, true, request.controlId); ok(request, "paused") }
         ControlRequest.ActionCase.RESUME -> { setPaused(slot, false, request.controlId); ok(request, "resumed") }
-        ControlRequest.ActionCase.RESET_PREPARE -> prepare(slot, request)
+        ControlRequest.ActionCase.RESET_PREPARE -> prepare(slot, request, arrived)
         ControlRequest.ActionCase.RESET_EXECUTE -> execute(slot, request)
         ControlRequest.ActionCase.RESET_FINISH -> finish(slot, request)
         ControlRequest.ActionCase.DEAD_LETTER_LIST -> letters(request) { list(request) }
@@ -263,7 +264,7 @@ class ProcessorControl(
         return refused(request, ControlRefusal.CONTROL_REFUSAL_NOT_PREPARED, "lock lost: operation $op no longer holds the lock of processor $processor")
     }
 
-    private fun prepare(slot: Slot, request: ControlRequest): ControlReply {
+    private fun prepare(slot: Slot, request: ControlRequest, arrived: Long): ControlReply {
         val op = request.resetPrepare.operationId
         val leaseMs = request.resetPrepare.leaseMs
         if (op.isBlank() || leaseMs < MIN_RESET_LEASE_MS) return refused(request, ControlRefusal.CONTROL_REFUSAL_INVALID, BAD_PREPARE)
@@ -282,7 +283,7 @@ class ProcessorControl(
                     slot.consumer.operationId = op
                     slot.changes++
                     // Finishes the record in hand, acknowledges it, leaves the subscription: within the bound, or never "prepared".
-                    slot.consumer.stopWithin(PREPARE_BOUND, PREPARE_CANCEL_AFTER)
+                    slot.consumer.stopBy(arrived + PREPARE_BOUND.toNanos(), arrived + PREPARE_CANCEL_AFTER.toNanos(), PREPARE_BOUND)
                 }
                 if (!stopped) {
                     // The lock stays taken: the reset's finish or its lease running out releases it, and the consumer resumes then.

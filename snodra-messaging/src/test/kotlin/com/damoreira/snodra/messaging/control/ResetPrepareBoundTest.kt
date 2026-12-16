@@ -166,6 +166,31 @@ class ResetPrepareBoundTest {
         await().atMost(Duration.ofSeconds(10)).until { runBlocking { store.deadLetters.exists(sequenced) } }
     }
 
+    /** A dead-letter store whose list holds the control slot for [delayMs]. */
+    private class SlowLetters(private val inner: com.damoreira.snodra.messaging.store.DeadLetterStore, private val delayMs: Long) :
+        com.damoreira.snodra.messaging.store.DeadLetterStore by inner {
+        override suspend fun list(processor: String?, limit: Int) = inner.list(processor, limit).also { Thread.sleep(delayMs) }
+    }
+
+    /** Important 2: the 8 s bound counts from the prepare's arrival, time queued behind another request included. */
+    @Test
+    fun thePrepareBoundCountsFromItsArrival() {
+        val handler = BlockingHandler(ignoresInterrupt = true)
+        val control = start(handler, controlLetters = SlowLetters(store.deadLetters, 3_000))
+        publish("e-1")
+        assertTrue(handler.entered.await(10, TimeUnit.SECONDS), "the handler is running")
+        val list = ControlRequest.newBuilder().setControlId(UUID.randomUUID().toString()).setProcessor("default")
+            .setDeadLetterList(com.damoreira.snodra.server.v1.DeadLetterList.newBuilder().setLimit(10)).build()
+        control.handle(list) {}
+        try {
+            val (reply, tookMs) = prepare(control, "op-queued")
+            assertEquals(ControlRefusal.CONTROL_REFUSAL_FAILED, reply.refused.code, reply.toString())
+            assertTrue(tookMs < 8_900, "answered within 8 s of its own arrival, the 3 s queue included: $tookMs ms")
+        } finally {
+            handler.release.countDown()
+        }
+    }
+
     @Test
     fun aResetPrepareRefusesWhileTheHandlerRuns() {
         val handler = BlockingHandler(ignoresInterrupt = true)
