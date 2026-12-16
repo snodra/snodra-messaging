@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.eventstore.memory
 
+import com.damoreira.snodra.messaging.eventstore.DecimalPositions
 import com.damoreira.snodra.messaging.eventstore.Capability
 import com.damoreira.snodra.messaging.eventstore.Delivery
 import com.damoreira.snodra.messaging.eventstore.EventHeaders
@@ -389,12 +390,11 @@ class MemoryEventStore(
             return java.lang.Long.remainderUnsigned(hash, segments.toLong()).toInt()
         }
 
-        /** [text] when it is a decimal number written canonically (no sign, no leading zero), else null. */
-        private fun decimalOrNull(text: String): String? =
-            text.takeIf { it.isNotEmpty() && it.length <= 19 && it.all { c -> c in '0'..'9' } && (it == "0" || it[0] != '0') }
+        /** [text] when it is a decimal number written canonically ([DecimalPositions]), else null. */
+        private fun decimalOrNull(text: String): String? = text.takeIf { DecimalPositions.parseOrNull(it) != null }
 
         /** A position: a canonical decimal number, else [EventStoreException.Invalid]. */
         private fun position(text: String): Long =
-            decimalOrNull(text)?.toLongOrNull() ?: throw EventStoreException.Invalid("not a position of the in-memory event store: \"$text\"")
+            DecimalPositions.parseOrNull(text) ?: throw EventStoreException.Invalid("not a position of the in-memory event store: \"$text\"")
     }
 }

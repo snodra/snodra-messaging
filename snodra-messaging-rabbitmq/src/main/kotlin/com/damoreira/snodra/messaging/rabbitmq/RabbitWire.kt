@@ -1,5 +1,6 @@
 package com.damoreira.snodra.messaging.rabbitmq
 
+import com.damoreira.snodra.messaging.eventstore.DecimalPositions
 import com.rabbitmq.stream.Codec
 import com.rabbitmq.stream.Message
 import com.rabbitmq.stream.amqp.Symbol
@@ -32,11 +33,7 @@ internal object RabbitWire {
      * excepted, so one offset has one text), else [EventStoreException.Invalid]. An offset is an unsigned 64-bit number on the
      * wire, but no Snodra add-on accepts one above 2^63-1.
      */
-    fun offset(position: String): Long =
-        position.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } && (it == "0" || it[0] != '0') }?.toLongOrNull()
-            ?: throw EventStoreException.Invalid(
-                "position \"$position\" is not an offset (a decimal number from 0 to ${Long.MAX_VALUE}, no leading zero)",
-            )
+    fun offset(position: String): Long = DecimalPositions.offset(position)
 
     /** The client's own AMQP 1.0 codec, without dependencies (the one its `Client` uses by default). */
     val codec: Codec = InternalCodec()
