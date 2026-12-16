@@ -47,7 +47,8 @@ import com.damoreira.snodra.server.v1.ResetTarget as WireTarget
  * [com.damoreira.snodra.messaging.events.EventProcessors] hands its consumers to [attach] at start: the documents are read
  * before any consumer polls, and each consumer starts paused, with its open replay ranges, or not at all while an unexpired
  * reset operation holds its lock. Then every [pollInterval] the documents are read again and applied: a pause or resume made
- * through another instance, a lock taken (the consumer leaves its subscription) or cleared (it subscribes again), a lease that passed
+ * through another instance, a lock taken (the consumer leaves its subscription, within [PREPARE_BOUND]
+ * as a prepare does: a reader still running then is left behind and the processor starts once it ended) or cleared (it subscribes again), a lease that passed
  * (the instance clears the operation it held and resumes), and the replay ranges this instance consumed past (removed).
  * A document is applied only when nothing changed the processor here since it was read: a poll that read it before a
  * prepare, pause, resume, execute or finish of this instance answered leaves it to the next poll, which reads what that
@@ -556,7 +557,11 @@ class ProcessorControl(
             }
         } else if (!run && consumer.isRunning) {
             log.info("Processor {} stops: reset operation {} holds its lock", processor, foreign?.id)
-            consumer.stop()
+            // Bounded as a prepare is: the slot is held meanwhile, and no control request may wait behind a handler that ignores
+            // its cancellation. A reader still running at the bound is left behind, told to stop; a later poll starts the
+            // processor once it ended (start(waitForPrevious = false) refuses while it runs).
+            val began = System.nanoTime()
+            consumer.stopBy(began + PREPARE_BOUND.toNanos(), began + PREPARE_CANCEL_AFTER.toNanos(), PREPARE_BOUND)
         } else if (!run && foreign != null && announced != foreign.id) {
             log.info("Processor {} stays stopped: reset operation {} holds its lock until {}", processor, foreign.id, foreign.leaseUntil)
         }

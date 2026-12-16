@@ -83,10 +83,13 @@ class ResetPrepareBoundTest {
         handler: Any,
         sagas: com.damoreira.snodra.messaging.saga.SagaStage = com.damoreira.snodra.messaging.saga.SagaStage.NONE,
         controlLetters: com.damoreira.snodra.messaging.store.DeadLetterStore = store.deadLetters,
+        pollInterval: Duration = ProcessorControl.POLL_INTERVAL,
     ): ProcessorControl {
         val registry = HandlerRegistry(MessageTypeResolver("test")).also { it.register(handler) }
         val dispatcher = LocalEventDispatcher(registry, HandlerInvoker(registry, codec), store, sagas)
-        val control = ProcessorControl(store.processorControl, registry, DeadLetters(DeadLetterMode.COLLECTION, controlLetters, dispatcher), events)
+        val control = ProcessorControl(
+            store.processorControl, registry, DeadLetters(DeadLetterMode.COLLECTION, controlLetters, dispatcher), events, pollInterval = pollInterval,
+        )
         processors = EventProcessors(
             dispatcher,
             consumerFor = { processor ->
@@ -205,6 +208,72 @@ class ResetPrepareBoundTest {
         await().atMost(Duration.ofSeconds(10)).until { handler.returned.get() }
         Thread.sleep(1_000)
         assertEquals(listOf("e-1"), handler.seen.toList(), "the buffered e-2 is not handled while the lock is held")
+    }
+
+    /**
+     * B9: another instance's reset makes the poll stop this instance's consumer; a handler ignoring its cancellation must not
+     * hold the processor's control requests behind that stop longer than the hub's 10 s.
+     */
+    @Test
+    fun anotherInstancesResetNeverHoldsTheControlBehindAHandlerIgnoringItsCancellation() {
+        val handler = BlockingHandler(ignoresInterrupt = true)
+        val control = start(handler, pollInterval = Duration.ofSeconds(1))
+        publish("e-1")
+        assertTrue(handler.entered.await(10, TimeUnit.SECONDS), "the handler is running")
+
+        // Another instance takes the lock: this one's next poll leaves the subscription, waiting on the handler in hand.
+        assertEquals(
+            com.damoreira.snodra.messaging.store.ProcessorControlStore.Lock.Taken,
+            runBlocking { store.processorControl.lock("default", "op-elsewhere", Duration.ofSeconds(60)) },
+        )
+        await().atMost(Duration.ofSeconds(5)).until { processors!!.processorStatuses().single().state == ProcessorState.PROCESSOR_STOPPED }
+        Thread.sleep(500) // the poll is inside the stop now
+
+        val pause = ControlRequest.newBuilder().setControlId(UUID.randomUUID().toString()).setProcessor("default")
+            .setPause(com.damoreira.snodra.server.v1.ProcessorPause.getDefaultInstance()).build()
+        val answer = CompletableFuture<ControlReply>()
+        val asked = System.nanoTime()
+        control.handle(pause) { answer.complete(it) }
+        val paused = try {
+            answer.get(10, TimeUnit.SECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            handler.release.countDown()
+            throw AssertionError("the pause waited behind the stop of a handler ignoring its cancellation", e)
+        }
+        assertTrue(paused.hasOk(), paused.toString())
+        assertTrue((System.nanoTime() - asked) / 1_000_000 < 10_000, "answered within the hub's 10 s")
+        assertTrue(handler.interrupted.get(), "the handler was cancelled")
+        assertFalse(handler.returned.get(), "the handler still runs")
+        control.resume("default")
+
+        // The handler returns and the other reset ends: a later poll starts the processor again (the reader left behind ended),
+        // the record is handled, and the processor consumes what comes next.
+        handler.release.countDown()
+        assertTrue(runBlocking { store.processorControl.release("default", "op-elsewhere") })
+        await().atMost(Duration.ofSeconds(20)).until { processors!!.processorStatuses().single().state != ProcessorState.PROCESSOR_STOPPED }
+        await().atMost(Duration.ofSeconds(10)).until { runBlocking { store.processedEvents.exists("processor:default:e-1") } }
+        publish("e-2")
+        await().atMost(Duration.ofSeconds(10)).until { runBlocking { store.processedEvents.exists("processor:default:e-2") } }
+    }
+
+    /** The shutdown still waits (its stop timeout) for a reader a bounded stop left behind, never closing under its handler. */
+    @Test
+    fun theShutdownWaitsForAReaderABoundedStopLeftBehind() {
+        val handler = BlockingHandler(ignoresInterrupt = true)
+        val control = start(handler)
+        publish("e-1")
+        assertTrue(handler.entered.await(10, TimeUnit.SECONDS), "the handler is running")
+        assertEquals(ControlRefusal.CONTROL_REFUSAL_FAILED, prepare(control, "op-left").first.refused.code)
+
+        val stopped = CountDownLatch(1)
+        Thread { processors!!.stop(); stopped.countDown() }.start()
+        try {
+            assertFalse(stopped.await(1, TimeUnit.SECONDS), "the shutdown waits for the handler still running")
+        } finally {
+            handler.release.countDown()
+        }
+        assertTrue(stopped.await(10, TimeUnit.SECONDS), "the shutdown ends once the handler returned")
+        assertTrue(handler.returned.get())
     }
 
     @Test

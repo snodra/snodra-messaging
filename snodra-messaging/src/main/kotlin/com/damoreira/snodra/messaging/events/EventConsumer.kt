@@ -250,11 +250,16 @@ class EventConsumer(
         }.getOrDefault(false)
     }
 
+    /**
+     * Stops reading and waits up to [stopTimeout] for the record in hand to finish (the shutdown), a reader an earlier bounded
+     * [stopBy] left behind included. A handler still running then is left, and a later [start] waits for it.
+     */
     @Synchronized
     override fun stop() {
-        if (!running.compareAndSet(true, false)) return
-        job?.cancel()
-        job = null
+        if (running.compareAndSet(true, false)) {
+            job?.cancel()
+            job = null
+        }
         val reader = thread ?: return
         if (reader !== Thread.currentThread()) {
             reader.join(stopTimeout.toMillis())
