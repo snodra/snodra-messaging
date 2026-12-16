@@ -171,7 +171,7 @@ sandbox hub gives `examples.CountGreetings` a 20 s per-type timeout
 service with the libraries' default concurrency; the one-permit demo is the opt-in override
 `compose.flow-demo.yaml` (service-b: `SNODRA_MESSAGING_HUB_MAX_CONCURRENT_HANDLERS=1` and a slowed
 `CountGreetings`, `examples.count-delay` / env `EXAMPLES_COUNT_DELAY=200ms`; service-c:
-`SNODRA_MAX_CONCURRENT_HANDLERS=1`). The smoke recreates service-b and service-c with it (step 11b), then step 12
+`SNODRA_SERVER_MAX_CONCURRENT_HANDLERS=1`). The smoke recreates service-b and service-c with it (step 11b), then step 12
 sends 20 parallel counts: all must answer 200, one at a time (at least 4 s; about 4.5 s, since a one-permit instance
 gets each permit back at once), with the topology showing requests queued for service-b while they wait. Step 13
 sends 10 parallel shouts from service-a to service-c: all must answer 200. After each burst the topology
@@ -287,7 +287,7 @@ postcard adapter's `PrintPostcard` and `PollPrintJob` and sends nothing; service
 (its `GET /greetings/{name}/count`, see [Metrics](#metrics)); a
 `smoke-intruder` token may register as `smoke-intruder` and do nothing. The services read their token from a file
 (`SNODRA_MESSAGING_HUB_TOKEN_FILE` for the Kotlin ones, `SNODRA_SERVER_TOKEN_FILE` for service-c) and trust the dev CA
-(`SNODRA_MESSAGING_HUB_TLS_ENABLED` / `SNODRA_MESSAGING_HUB_TLS_CA_FILE`, `SNODRA_SERVER_TLS` / `SNODRA_SERVER_TLS_CA`). The hub ports are
+(`SNODRA_MESSAGING_HUB_TLS_ENABLED` / `SNODRA_MESSAGING_HUB_TLS_CA_FILE`, `SNODRA_SERVER_TLS_ENABLED` / `SNODRA_SERVER_TLS_CA_FILE`). The hub ports are
 TLS-only, so by hand:
 
 ```bash
@@ -378,7 +378,7 @@ docker compose -f compose.yaml -f compose.local.yaml -f compose.secure.yaml --pr
 ```
 
 service-a sets `SNODRA_MESSAGING_HUB_TLS_CLIENT_CERT_FILE` / `SNODRA_MESSAGING_HUB_TLS_CLIENT_KEY_FILE` (`snodra.messaging.hub.tls.client-cert-file`
-/ `client-key-file`), service-c `SNODRA_SERVER_TLS_CLIENT_CERT` / `SNODRA_SERVER_TLS_CLIENT_KEY`. Their token variables are emptied and their
+/ `client-key-file`), service-c `SNODRA_SERVER_TLS_CLIENT_CERT_FILE` / `SNODRA_SERVER_TLS_CLIENT_KEY_FILE`. Their token variables are emptied and their
 token mounts removed (a token together with a certificate is a startup error). Each mounts its own **directory**
 (`.secrets/mtls/<service>/`, `client.pem` and `client.key`) and the hub CA, read-only: a rotation replaces the files by rename, which a
 single-file bind mount would not show. The ACL has a `[[service]]` table for service-a and service-c with the rights of their `[[token]]` entries.
