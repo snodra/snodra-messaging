@@ -105,7 +105,7 @@ internal object MongoIndexes {
         val unique = index.getBoolean("unique") ?: false
         if (unique != spec.unique) out += if (spec.unique) "it is not unique" else "it is unique"
         val partial = index["partialFilterExpression"] as? Document
-        if (partial?.toJson() != spec.partial?.toJson()) {
+        if (!sameDocument(partial, spec.partial)) {
             out += "partial filter is ${partial?.toJson() ?: "none"}, not ${spec.partial?.toJson() ?: "none"}"
         }
         val ttl = (index["expireAfterSeconds"] as? Number)?.toLong()
@@ -121,5 +121,15 @@ internal object MongoIndexes {
             }
         }
         return out
+    }
+
+    /** Whether [a] and [b] hold the same fields and values, whatever the order of their keys (at every level). */
+    private fun sameDocument(a: Document?, b: Document?): Boolean = normal(a) == normal(b)
+
+    private fun normal(value: Any?): Any? = when (value) {
+        is Map<*, *> -> value.entries.associate { (k, v) -> k.toString() to normal(v) }.toSortedMap()
+        is List<*> -> value.map(::normal)
+        is Number -> value.toDouble()
+        else -> value
     }
 }

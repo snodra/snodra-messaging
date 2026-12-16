@@ -159,6 +159,17 @@ class MongoIndexesTest {
     }
 
     @Test
+    fun aPartialFilterWithItsKeysInAnotherOrderPassesTheSchemaCheck() {
+        mongo.db.getCollection("sagas").dropIndex("startKey_live_unique")
+        mongo.db.getCollection("sagas").createIndex(
+            org.bson.Document("startKey", 1),
+            com.mongodb.client.model.IndexOptions().name("startKey_live_unique").unique(true)
+                .partialFilterExpression(org.bson.Document("startKey", org.bson.Document("\$exists", true)).append("ended", false)),
+        )
+        MongoMessageStore(mongo, settings = settings).checkSchema()
+    }
+
+    @Test
     fun anEmptyDatabaseFailsTheSchemaCheckNamingEveryMissingIndex() {
         mongo.db.drop()
         val message = checkFails()
