@@ -1902,7 +1902,7 @@ start_intruder() { # <service name> <token>
     -e SNODRA_SERVICE_NAME="$1" \
     -e SNODRA_SERVER_ADDRESS=static://hub:7000,hub-2:7000 \
     -e SNODRA_KAFKA_BOOTSTRAP_SERVERS=kafka:19092 \
-    -e SNODRA_MONGODB_URI="mongodb://mongodb:27017/smoke-intruder?replicaSet=rs0" \
+    -e SNODRA_STORE_MONGO_URI="mongodb://mongodb:27017/smoke-intruder?replicaSet=rs0" \
     -e SERVER_PORT=8080 \
     -e SNODRA_MESSAGING_EVENTS_CONSUMER_ENABLED=false -e SNODRA_MESSAGING_OUTBOX_ENABLED=false \
     -e SNODRA_MESSAGING_HUB_TOKEN="$2" \

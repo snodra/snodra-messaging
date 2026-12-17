@@ -15,7 +15,7 @@ spring:
   application:
     name: ${SNODRA_SERVICE_NAME:service-a}
   mongodb:
-    uri: ${SNODRA_MONGODB_URI:mongodb://localhost:27017/service-a?replicaSet=rs0&directConnection=true}
+    uri: ${SNODRA_STORE_MONGO_URI:mongodb://localhost:27017/service-a?replicaSet=rs0&directConnection=true}
 management:
   otlp:
     metrics:
