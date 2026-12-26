@@ -255,7 +255,10 @@ class HubConnections(
     /** Hub notices received since this client started, by (kind label, type): `snodra_hub_client_notices_total{kind,type}`. */
     private val noticeCounts = ConcurrentHashMap<Pair<String, String>, AtomicLong>()
 
-    /** Called with every (kind label, type) seen for the first time: each registry [HubClientMetrics] is bound to registers its counter. */
+    /**
+     * Called with every (kind label, type) seen for the first time: each registry [HubClientMetrics] is bound to registers its counter.
+     * Every [HubClientMetrics.bindTo] adds one hook, kept for as long as this client lives (as the registry's meters are).
+     */
     internal val onNewNoticeKey = java.util.concurrent.CopyOnWriteArrayList<(Pair<String, String>) -> Unit>()
 
     /** The (kind label, type) pairs counted so far. */
@@ -287,8 +290,9 @@ class HubConnections(
                     listener.onNotice(notice)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
-                    log.warn("Hub notice listener {} failed on the {} notice for {}: {}", listener, notice.kind.label, notice.type, e.toString())
+                } catch (e: Throwable) {
+                    // Any Throwable, an Error too: the lane must outlive every listener, or the notices behind it pile up unseen.
+                    log.warn("Hub notice listener {} failed on the {} notice for {}", listener::class.java.name, notice.kind.label, notice.type, e)
                 }
             }
         }

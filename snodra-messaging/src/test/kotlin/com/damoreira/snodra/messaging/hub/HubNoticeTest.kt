@@ -178,7 +178,7 @@ class HubNoticeTest {
 
         hub.inject("b", notice())
         eventually { seen.size == 1 }
-        eventually { appender.list.any { it.level == Level.WARN && "listener broke" in it.formattedMessage } }
+        eventually { appender.list.any { it.level == Level.WARN && it.throwableProxy?.message == "listener broke" } }
 
         val reply = sender.send(
             Request.newBuilder().setId(UUID.randomUUID().toString()).setKind(RequestKind.COMMAND).setType("test.Ping")
@@ -188,6 +188,23 @@ class HubNoticeTest {
         hub.inject("b", notice(type = "orders.Next"))
         eventually { seen.size == 2 }
         assertEquals(1, hub.streamsOpenedBy("b"))
+    }
+
+    @Test fun `a listener throwing an Error does not end the listeners' lane`() = runBlocking {
+        val seen = CopyOnWriteArrayList<HubNotice>()
+        val conns = client(
+            "a",
+            listOf(HubNoticeListener { if (it.type == "orders.First") throw StackOverflowError("deep") }, HubNoticeListener { seen += it }),
+        )
+        conns.start()
+        assertTrue(conns.awaitRegistered(wait))
+
+        hub.inject("a", notice(type = "orders.First"))
+        hub.inject("a", notice(type = "orders.Second"))
+        eventually { seen.map { it.type } == listOf("orders.First", "orders.Second") }
+        val failure = appender.list.single { it.level == Level.WARN && it.loggerName == HubConnections::class.java.name && "failed" in it.formattedMessage }
+        assertTrue(HubNoticeTest::class.java.name in failure.formattedMessage, failure.formattedMessage) // the listener's class (a lambda in this test)
+        assertEquals(StackOverflowError::class.java.name, failure.throwableProxy?.className, "the stack trace is kept")
     }
 
     @Test fun `a notice before the RegisterAck is handled the same way`() = runBlocking {
