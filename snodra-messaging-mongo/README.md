@@ -28,7 +28,7 @@ commit together.
 ## Install
 
 ```gradle-kotlin-dsl
-val snodraVersion = "0.13.2"
+val snodraVersion = "0.14.0"
 
 dependencies {
     implementation("com.damoreira.snodra:snodra-messaging:$snodraVersion")
