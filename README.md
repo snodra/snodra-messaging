@@ -175,8 +175,8 @@ events, which the dashboard does not: `SagaFailures.retry(id)` applies a parked 
 ## Hub notices
 
 A hub with the `snodra-catalog` add-on tells an instance when a contract it sends, serves or consumes is deprecated or
-breaks its type's compatibility policy (`ServerMessage.notice`). The library logs each one at WARN, once per contract
-and kind per stream, naming the hub, the contract and the hub's message; counts it in
+breaks its type's compatibility policy (`ServerMessage.notice`). The library logs each one at WARN, once per (kind, type,
+payload version, response version, event) per stream session, naming the hub, the contract and the hub's message; counts it in
 `snodra_hub_client_notices_total{kind,type}` (`kind` = `deprecated`, `incompatible`, or `unknown` for a kind a later hub
 added); and hands it to every `HubNoticeListener` bean:
 
