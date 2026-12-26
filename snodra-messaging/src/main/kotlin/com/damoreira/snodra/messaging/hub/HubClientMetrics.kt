@@ -52,6 +52,7 @@ class HubClientMetrics(private val connections: HubConnections) : MeterBinder {
                 .register(registry)
             Unit
         }
+        // One hook per bindTo, kept for the registry's lifetime (the client never removes it): a pair first seen later still gets its counter.
         connections.onNewNoticeKey += notices
         connections.noticeKeys().forEach(notices)
     }
