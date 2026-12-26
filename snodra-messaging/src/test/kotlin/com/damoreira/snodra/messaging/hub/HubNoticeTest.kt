@@ -113,6 +113,7 @@ class HubNoticeTest {
         assertEquals(1.0, count(registry, "deprecated", "orders.PlaceOrder"))
         val warning = warnings().single().formattedMessage
         assertTrue(hub.hubId in warning && "orders.PlaceOrder" in warning && "move to v3" in warning, warning)
+        assertTrue("(retires at 2027-03-01T00:00:00.000Z)" in warning, "the retirement date in RFC 3339 UTC with milliseconds, as every library logs it: $warning")
 
         hub.inject("a", notice(kind = NoticeKind.NOTICE_KIND_INCOMPATIBLE_VALUE, type = "orders.OrderPlaced", payloadVersion = 1, responseVersion = 0, event = true))
         eventually { seen.size == 2 }

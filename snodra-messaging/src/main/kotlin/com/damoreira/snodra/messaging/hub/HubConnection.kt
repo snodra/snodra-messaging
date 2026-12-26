@@ -36,6 +36,7 @@ import com.damoreira.snodra.messaging.InvalidMessageException
 import com.damoreira.snodra.messaging.MessageTimeoutException
 import com.damoreira.snodra.messaging.MessagingException
 import com.damoreira.snodra.messaging.events.EventConsumer
+import com.damoreira.snodra.messaging.eventstore.EventHeaders
 import io.grpc.ManagedChannel
 import io.grpc.Status
 import kotlinx.coroutines.CancellationException
@@ -1281,7 +1282,7 @@ class HubConnection(
             val contract = if (notice.event) "event ${notice.type} v${notice.payloadVersion}" else "${notice.type} v${notice.payloadVersion} (response v${notice.responseVersion})"
             log.warn(
                 "Hub {} sent a {} notice for {}: {}{}", notice.hubId, notice.kind.label, contract, notice.message,
-                notice.retireAt?.let { " (retires at $it)" } ?: "",
+                notice.retireAt?.let { " (retires at ${EventHeaders.timestamp(it)})" } ?: "",
             )
         }
         onNotice(notice)
