@@ -28,7 +28,9 @@ enum class HubNoticeKind(val label: String) {
 /**
  * The hub told this instance something about a contract it uses (`ServerMessage.notice`, sent by hubs with the snodra-catalog
  * add-on): informational, the instance keeps working. [responseVersion] is 0 for an event contract ([event]); [retireAt] is null
- * without a retirement date. [hubId] is the hub that sent it (its target before the stream's `RegisterAck`).
+ * without a retirement date (a `retire_at_ms` of 0 or less, or past 9999-12-31T23:59:59.999Z, [MAX_RETIRE_AT_MS]). [hubId] is the
+ * hub that sent it (its target before the stream's `RegisterAck`). [payloadVersion] and [responseVersion] are the wire's `uint32`
+ * read as `Int`: a version above 2^31 − 1 (never used in practice) reads negative.
  */
 data class HubNotice(
     val kind: HubNoticeKind,
@@ -41,6 +43,9 @@ data class HubNotice(
     val hubId: String,
 ) {
     companion object {
+        /** 9999-12-31T23:59:59.999Z in epoch milliseconds: a later `retire_at_ms` is no retirement date, as in every library. */
+        const val MAX_RETIRE_AT_MS = 253_402_300_799_999L
+
         internal fun of(notice: Notice, hubId: String) = HubNotice(
             kind = HubNoticeKind.of(notice.kindValue),
             type = notice.type,
@@ -48,7 +53,7 @@ data class HubNotice(
             responseVersion = notice.responseVersion,
             event = notice.event,
             message = notice.message,
-            retireAt = notice.retireAtMs.takeIf { it > 0 }?.let(Instant::ofEpochMilli),
+            retireAt = notice.retireAtMs.takeIf { it in 1..MAX_RETIRE_AT_MS }?.let(Instant::ofEpochMilli),
             hubId = hubId,
         )
     }

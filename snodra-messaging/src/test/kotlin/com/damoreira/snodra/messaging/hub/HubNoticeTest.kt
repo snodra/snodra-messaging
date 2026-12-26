@@ -124,6 +124,28 @@ class HubNoticeTest {
         assertEquals(1.0, count(registry, "incompatible", "orders.OrderPlaced"))
     }
 
+    @Test fun `a retirement date past year 9999 is no date`() {
+        fun retireAt(ms: Long) = HubNotice.of(notice(retireAtMs = ms).notice, "hub-1").retireAt
+        assertEquals(null, retireAt(253_402_300_800_000))
+        assertEquals(Instant.parse("9999-12-31T23:59:59.999Z"), retireAt(253_402_300_799_999))
+        assertEquals(null, retireAt(0))
+        assertEquals(null, retireAt(-5))
+        assertEquals(null, retireAt(Long.MAX_VALUE))
+    }
+
+    @Test fun `the log line says an incompatible notice`() = runBlocking {
+        val seen = CopyOnWriteArrayList<HubNotice>()
+        val conns = client("a", listOf(HubNoticeListener { seen += it }))
+        conns.start()
+        assertTrue(conns.awaitRegistered(wait))
+        hub.inject("a", notice(kind = NoticeKind.NOTICE_KIND_INCOMPATIBLE_VALUE))
+        hub.inject("a", notice())
+        eventually { seen.size == 2 }
+        val lines = warnings().map { it.formattedMessage }
+        assertTrue(lines[0].startsWith("Hub ${hub.hubId} sent an incompatible notice for orders.PlaceOrder v2 (response v1): "), lines[0])
+        assertTrue(lines[1].startsWith("Hub ${hub.hubId} sent a deprecated notice for "), lines[1])
+    }
+
     @Test fun `notice logged once per contract per session`() = runBlocking {
         val seen = CopyOnWriteArrayList<HubNotice>()
         val conns = client("a", listOf(HubNoticeListener { seen += it }))

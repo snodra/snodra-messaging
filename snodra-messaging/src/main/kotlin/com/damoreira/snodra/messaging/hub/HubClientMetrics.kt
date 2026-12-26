@@ -48,7 +48,7 @@ class HubClientMetrics(private val connections: HubConnections) : MeterBinder {
             FunctionCounter.builder("snodra.hub.client.notices", connections) { it.noticesReceived(key) }
                 .tag("kind", key.first)
                 .tag("type", key.second)
-                .description("Notices received from the hubs about a contract this instance uses")
+                .description("Notices received from the hubs about a contract this instance uses, per kind (deprecated, incompatible, unknown) and type")
                 .register(registry)
             Unit
         }

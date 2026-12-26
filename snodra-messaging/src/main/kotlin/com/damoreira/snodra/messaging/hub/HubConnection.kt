@@ -1281,7 +1281,7 @@ class HubConnection(
         if (stream.noticesLogged.add(listOf(notice.kind, notice.type, notice.payloadVersion, notice.responseVersion, notice.event))) {
             val contract = if (notice.event) "event ${notice.type} v${notice.payloadVersion}" else "${notice.type} v${notice.payloadVersion} (response v${notice.responseVersion})"
             log.warn(
-                "Hub {} sent a {} notice for {}: {}{}", notice.hubId, notice.kind.label, contract, notice.message,
+                "Hub {} sent {} {} notice for {}: {}{}", notice.hubId, if (notice.kind == HubNoticeKind.DEPRECATED) "a" else "an", notice.kind.label, contract, notice.message,
                 notice.retireAt?.let { " (retires at ${EventHeaders.timestamp(it)})" } ?: "",
             )
         }
