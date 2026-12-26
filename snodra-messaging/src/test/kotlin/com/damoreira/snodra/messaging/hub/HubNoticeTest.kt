@@ -1,0 +1,205 @@
+package com.damoreira.snodra.messaging.hub
+
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import com.google.protobuf.ByteString
+import com.damoreira.snodra.server.v1.Notice
+import com.damoreira.snodra.server.v1.NoticeKind
+import com.damoreira.snodra.server.v1.Reply
+import com.damoreira.snodra.server.v1.Request
+import com.damoreira.snodra.server.v1.RequestKind
+import com.damoreira.snodra.server.v1.ServerMessage
+import com.damoreira.snodra.messaging.test.InProcessHub
+import io.grpc.inprocess.InProcessChannelBuilder
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** `ServerMessage.notice`: logged once per contract per stream session, counted and handed to the [HubNoticeListener]s. */
+class HubNoticeTest {
+    private val hub = InProcessHub().apply { catalog = false }.start()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val clients = mutableListOf<HubConnections>()
+    private val wait = Duration.ofSeconds(5)
+    private val fast = HubSettings(requestTimeout = Duration.ofSeconds(2), backoffMin = Duration.ofMillis(20), backoffMax = Duration.ofMillis(200))
+
+    private val logs = listOf(HubConnection::class.java, HubConnections::class.java).map { LoggerFactory.getLogger(it) as Logger }
+    private val appender = ListAppender<ILoggingEvent>()
+
+    @BeforeEach fun captureLog() {
+        appender.start()
+        logs.forEach { it.addAppender(appender) }
+    }
+
+    @AfterEach fun tearDown() = runBlocking {
+        logs.forEach { it.detachAppender(appender) }
+        clients.forEach { it.stop() }
+        scope.cancel()
+        hub.close()
+    }
+
+    private fun client(
+        instanceId: String,
+        listeners: List<HubNoticeListener> = emptyList(),
+        inbound: suspend (Request) -> Reply = { req -> Reply.newBuilder().setRequestId(req.id).setPayload(ByteString.copyFromUtf8("{}")).build() },
+    ) = HubConnections(
+        targets = HubTargets.Static(listOf(hub.name)),
+        channelFactory = { target -> InProcessChannelBuilder.forName(target).build() },
+        serviceName = "svc-$instanceId",
+        instanceId = instanceId,
+        settings = fast,
+        inbound = inbound,
+        scope = scope,
+        noticeListeners = { listeners },
+    ).also { clients += it }
+
+    private fun notice(
+        kind: Int = NoticeKind.NOTICE_KIND_DEPRECATED_VALUE,
+        type: String = "orders.PlaceOrder",
+        payloadVersion: Int = 2,
+        responseVersion: Int = 1,
+        event: Boolean = false,
+        message: String = "orders.PlaceOrder v2 is deprecated: move to v3",
+        retireAtMs: Long = 0,
+    ): ServerMessage = ServerMessage.newBuilder().setNotice(
+        Notice.newBuilder().setKindValue(kind).setType(type).setPayloadVersion(payloadVersion).setResponseVersion(responseVersion)
+            .setEvent(event).setMessage(message).setRetireAtMs(retireAtMs),
+    ).build()
+
+    /** The notice log lines (the connection's), not the listener failures. */
+    private fun warnings() = appender.list.filter { it.level == Level.WARN && it.loggerName == HubConnection::class.java.name && "notice" in it.formattedMessage }
+
+    private fun count(registry: SimpleMeterRegistry, kind: String, type: String): Double =
+        registry.find("snodra.hub.client.notices").tags("kind", kind, "type", type).functionCounter()?.count() ?: 0.0
+
+    private suspend fun eventually(condition: () -> Boolean) = withTimeout(5_000) { while (!condition()) delay(10) }
+
+    @Test fun `notice is logged, counted and passed to callback`() = runBlocking {
+        val seen = CopyOnWriteArrayList<HubNotice>()
+        val conns = client("a", listOf(HubNoticeListener { seen += it }))
+        val registry = SimpleMeterRegistry()
+        HubClientMetrics(conns).bindTo(registry)
+        conns.start()
+        assertTrue(conns.awaitRegistered(wait))
+
+        val retireAt = Instant.parse("2027-03-01T00:00:00Z")
+        hub.inject("a", notice(retireAtMs = retireAt.toEpochMilli()))
+        eventually { seen.isNotEmpty() }
+
+        assertEquals(
+            HubNotice(
+                kind = HubNoticeKind.DEPRECATED, type = "orders.PlaceOrder", payloadVersion = 2, responseVersion = 1, event = false,
+                message = "orders.PlaceOrder v2 is deprecated: move to v3", retireAt = retireAt, hubId = hub.hubId,
+            ),
+            seen.single(),
+        )
+        assertEquals(1.0, count(registry, "deprecated", "orders.PlaceOrder"))
+        val warning = warnings().single().formattedMessage
+        assertTrue(hub.hubId in warning && "orders.PlaceOrder" in warning && "move to v3" in warning, warning)
+
+        hub.inject("a", notice(kind = NoticeKind.NOTICE_KIND_INCOMPATIBLE_VALUE, type = "orders.OrderPlaced", payloadVersion = 1, responseVersion = 0, event = true))
+        eventually { seen.size == 2 }
+        assertEquals(HubNoticeKind.INCOMPATIBLE, seen[1].kind)
+        assertTrue(seen[1].event)
+        assertEquals(null, seen[1].retireAt)
+        assertEquals(1.0, count(registry, "incompatible", "orders.OrderPlaced"))
+    }
+
+    @Test fun `notice logged once per contract per session`() = runBlocking {
+        val seen = CopyOnWriteArrayList<HubNotice>()
+        val conns = client("a", listOf(HubNoticeListener { seen += it }))
+        val registry = SimpleMeterRegistry()
+        HubClientMetrics(conns).bindTo(registry)
+        conns.start()
+        assertTrue(conns.awaitRegistered(wait))
+
+        hub.inject("a", notice())
+        hub.inject("a", notice(message = "worded differently"))
+        hub.inject("a", notice(payloadVersion = 3))
+        eventually { seen.size == 3 }
+        assertEquals(2, warnings().size, "one warning per (kind, type, payload version, response version, event)")
+        assertEquals(3.0, count(registry, "deprecated", "orders.PlaceOrder"), "every notice is counted")
+
+        // A new stream session logs it again.
+        hub.dropInstance("a")
+        eventually { hub.streamsOpenedBy("a") == 2 && hub.connectedInstances().contains("a") }
+        assertTrue(conns.awaitRegistered(wait))
+        hub.inject("a", notice())
+        eventually { seen.size == 4 }
+        assertEquals(3, warnings().size)
+    }
+
+    @Test fun `unknown notice kind is counted as unknown`() = runBlocking {
+        val seen = CopyOnWriteArrayList<HubNotice>()
+        val conns = client("a", listOf(HubNoticeListener { seen += it }))
+        val registry = SimpleMeterRegistry()
+        HubClientMetrics(conns).bindTo(registry)
+        conns.start()
+        assertTrue(conns.awaitRegistered(wait))
+
+        hub.inject("a", notice(kind = 7))
+        hub.inject("a", notice(kind = NoticeKind.NOTICE_KIND_UNSPECIFIED_VALUE, type = "orders.Other"))
+        eventually { seen.size == 2 }
+        assertEquals(listOf(HubNoticeKind.UNKNOWN, HubNoticeKind.UNKNOWN), seen.map { it.kind })
+        assertEquals(1.0, count(registry, "unknown", "orders.PlaceOrder"))
+        assertEquals(1.0, count(registry, "unknown", "orders.Other"))
+        assertEquals(2, warnings().size)
+        assertTrue(conns.connected.value, "the stream stays up")
+        assertEquals(1, hub.streamsOpenedBy("a"))
+    }
+
+    @Test fun `notice callback failure does not break the stream`() = runBlocking {
+        val seen = CopyOnWriteArrayList<HubNotice>()
+        val handler = client(
+            "b",
+            listOf(HubNoticeListener { throw IllegalStateException("listener broke") }, HubNoticeListener { seen += it }),
+        ) { req -> Reply.newBuilder().setRequestId(req.id).setPayload(ByteString.copyFromUtf8("{\"by\":\"b\"}")).build() }
+        handler.register(setOf("test.Ping"), emptySet())
+        handler.start()
+        assertTrue(handler.awaitRegistered(wait))
+        val sender = client("a").apply { start(); assertTrue(awaitRegistered(wait)) }
+
+        hub.inject("b", notice())
+        eventually { seen.size == 1 }
+        eventually { appender.list.any { it.level == Level.WARN && "listener broke" in it.formattedMessage } }
+
+        val reply = sender.send(
+            Request.newBuilder().setId(UUID.randomUUID().toString()).setKind(RequestKind.COMMAND).setType("test.Ping")
+                .setPayload(ByteString.copyFromUtf8("{}")).setTimeoutMs(2_000).build(),
+        )
+        assertEquals("{\"by\":\"b\"}", reply.reply.payload.toStringUtf8())
+        hub.inject("b", notice(type = "orders.Next"))
+        eventually { seen.size == 2 }
+        assertEquals(1, hub.streamsOpenedBy("b"))
+    }
+
+    @Test fun `a notice before the RegisterAck is handled the same way`() = runBlocking {
+        val seen = CopyOnWriteArrayList<HubNotice>()
+        hub.ackDelay = Duration.ofMillis(500)
+        val conns = client("a", listOf(HubNoticeListener { seen += it }))
+        conns.start()
+        eventually { hub.connectedInstances().contains("a") }
+        hub.inject("a", notice()) // registered on the hub, the ack still held back
+        eventually { seen.size == 1 }
+        assertTrue(conns.awaitRegistered(wait))
+        assertEquals(hub.name, seen.single().hubId)
+        assertEquals(1, warnings().size)
+    }
+}

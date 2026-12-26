@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,8 +33,10 @@ import java.net.InetAddress
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * This instance's connections to every hub (multi-hub HA): one [HubConnection] (one `Connect` stream, with its
@@ -140,6 +143,8 @@ class HubConnections(
     private val control: ControlInbound = NO_PROCESSOR_CONTROL,
     /** Stamps [HubRejection.at] (display only: refusals are ordered by when they were recorded, whatever the clock does). */
     private val clock: Clock = Clock.systemUTC(),
+    /** The listeners every hub notice goes to, read per notice; see [HubConnection]. */
+    private val noticeListeners: () -> List<HubNoticeListener> = { emptyList() },
 ) : HubTransport {
     private val log = LoggerFactory.getLogger(HubConnections::class.java)
 
@@ -247,6 +252,48 @@ class HubConnections(
 
     internal fun credentialsRefreshesSent(): Double = refreshesSent.get().toDouble()
 
+    /** Hub notices received since this client started, by (kind label, type): `snodra_hub_client_notices_total{kind,type}`. */
+    private val noticeCounts = ConcurrentHashMap<Pair<String, String>, AtomicLong>()
+
+    /** Called with every (kind label, type) seen for the first time: each registry [HubClientMetrics] is bound to registers its counter. */
+    internal val onNewNoticeKey = java.util.concurrent.CopyOnWriteArrayList<(Pair<String, String>) -> Unit>()
+
+    /** The (kind label, type) pairs counted so far. */
+    internal fun noticeKeys(): Set<Pair<String, String>> = noticeCounts.keys.toSet()
+
+    internal fun noticesReceived(key: Pair<String, String>): Double = noticeCounts[key]?.get()?.toDouble() ?: 0.0
+
+    /** The notices not yet handed to the listeners, in arrival order over every hub. */
+    private val notices = Channel<HubNotice>(Channel.UNLIMITED)
+
+    /** On a connection's read loop: counts [notice] and queues it for the listeners' lane. */
+    private fun noticeReceived(notice: HubNotice) {
+        val key = notice.kind.label to notice.type
+        var added = false
+        noticeCounts.computeIfAbsent(key) { added = true; AtomicLong() }.incrementAndGet()
+        if (added) onNewNoticeKey.forEach { register -> runCatching { register(key) }.onFailure { log.warn("Registering the notice counter for {} failed: {}", key, it.toString()) } }
+        notices.trySend(notice)
+    }
+
+    /** The listeners' lane: one notice at a time, in arrival order, never on a read loop; a listener that throws is logged and skipped. */
+    private suspend fun deliverNotices() {
+        for (notice in notices) {
+            val listeners = runCatching(noticeListeners).getOrElse {
+                log.warn("Looking up the hub notice listeners failed: {}", it.toString())
+                emptyList()
+            }
+            for (listener in listeners) {
+                try {
+                    listener.onNotice(notice)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.warn("Hub notice listener {} failed on the {} notice for {}: {}", listener, notice.kind.label, notice.type, e.toString())
+                }
+            }
+        }
+    }
+
     /** The kept connections (live or reconnecting), in target order; duplicates and drained targets excluded. */
     fun connections(): List<HubConnection> = synchronized(lock) { active.values.map { it.connection } }
 
@@ -266,6 +313,7 @@ class HubConnections(
                 }
             }
             settings.clientCertificate?.let { certificate -> jobs += scope.launch { certificateLoop(certificate) } }
+            jobs += scope.launch(handlerDispatcher) { deliverNotices() }
         }
         if (targets is HubTargets.Static) add(targets.targets)
     }
@@ -504,6 +552,7 @@ class HubConnections(
                     onRejected = ::keepNewer,
                     clock = clock,
                     control = control,
+                    onNotice = ::noticeReceived,
                 )
                 self = connection
                 types?.let { connection.register(it.commands, it.queries, it.shared, it.subscriptions, it.contracts, it.events) }

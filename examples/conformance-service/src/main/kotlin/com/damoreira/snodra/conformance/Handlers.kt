@@ -34,6 +34,7 @@ class Handlers(
     private val sender: Sender,
     private val connections: HubConnections,
     private val subscriptions: SubscriptionRegistry,
+    private val notices: Notices,
 ) {
     private fun echo(payload: JsonNode, ctx: MessageContext): JsonNode = json.objectNode().apply {
         set("payload", payload)
@@ -137,6 +138,8 @@ class Handlers(
         put("subscriptionsServed", subscriptions.size)
         // CONFORMANCE_RETRY_* configures the library's policy for every send (it also takes one per call).
         put("retry", env.retry != null)
+        // The hub notices received, oldest first, at most 16.
+        set("notices", notices.view())
     }
 }
 

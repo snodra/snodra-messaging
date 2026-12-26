@@ -13,9 +13,11 @@ import io.micrometer.core.instrument.binder.MeterBinder
  * - `snodra_hub_client_handlers_in_flight`: incoming hub requests being handled or waiting for a handler permit, over all hubs;
  * - the credential counters: `snodra_hub_client_token_fetches_total{result}` (`ok`, `http_error`, `oauth_error`,
  *   `io_error`, `bad_response`; only with `hub.oauth2`), `snodra_hub_client_certificate_rotations_total` (only with a client
- *   certificate) and `snodra_hub_client_credentials_refreshes_sent_total`.
+ *   certificate) and `snodra_hub_client_credentials_refreshes_sent_total`;
+ * - `snodra_hub_client_notices_total{kind,type}`: the hub notices received (`kind`: `deprecated`, `incompatible`, `unknown`; `type`: the
+ *   contract's message type), one series per pair from its first notice on.
  *
- * Every value is read from memory when observed. Labels are fixed strings.
+ * Every value is read from memory when observed. Labels are fixed strings, but for the notices' `type`: the contracts this instance uses.
  */
 class HubClientMetrics(private val connections: HubConnections) : MeterBinder {
     override fun bindTo(registry: MeterRegistry) {
@@ -41,5 +43,16 @@ class HubClientMetrics(private val connections: HubConnections) : MeterBinder {
         FunctionCounter.builder("snodra.hub.client.credentials.refreshes.sent", connections) { it.credentialsRefreshesSent() }
             .description("ClientMessage.credentials written to the hubs")
             .register(registry)
+        // The hook first: a pair counted while the existing ones are registered is registered twice, which Micrometer ignores.
+        val notices = { key: Pair<String, String> ->
+            FunctionCounter.builder("snodra.hub.client.notices", connections) { it.noticesReceived(key) }
+                .tag("kind", key.first)
+                .tag("type", key.second)
+                .description("Notices received from the hubs about a contract this instance uses")
+                .register(registry)
+            Unit
+        }
+        connections.onNewNoticeKey += notices
+        connections.noticeKeys().forEach(notices)
     }
 }

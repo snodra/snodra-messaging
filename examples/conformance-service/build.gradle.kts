@@ -27,6 +27,8 @@ dependencies {
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.testcontainers.junit)
     testImplementation(project(":snodra-messaging-test"))
+    // HubConnections in a unit test (its inbound handler speaks the protocol's messages).
+    testImplementation(libs.protobuf.kotlin)
     testImplementation("tools.jackson.core:jackson-databind")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

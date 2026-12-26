@@ -5,12 +5,16 @@ import com.damoreira.snodra.messaging.events.OutboxPublisher
 import com.damoreira.snodra.messaging.hub.HubBus
 import com.damoreira.snodra.messaging.hub.HubChannelFactory
 import com.damoreira.snodra.messaging.hub.HubConnections
+import com.damoreira.snodra.messaging.hub.HubNoticeListener
 import com.damoreira.snodra.messaging.kafka.KafkaEventStoreAutoConfiguration
 import com.damoreira.snodra.messaging.metrics.EventProcessorMetrics
 import com.damoreira.snodra.messaging.metrics.MessagingMetrics
 import com.damoreira.snodra.messaging.metrics.MicrometerMessagingMetrics
 import com.damoreira.snodra.messaging.metrics.NoopMessagingMetrics
 import com.damoreira.snodra.messaging.test.InProcessHub
+import com.damoreira.snodra.server.v1.Notice
+import com.damoreira.snodra.server.v1.NoticeKind
+import com.damoreira.snodra.server.v1.ServerMessage
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -92,6 +96,20 @@ class MessagingMetricsAutoConfigurationTest {
             java.util.UUID.fromString(id) // a fresh one when unset
             assertEquals(id, context.getBean(HubConnections::class.java).instanceId)
         }
+    }
+
+    @Test fun `every HubNoticeListener bean hears the hub's notices`() {
+        val heard = java.util.concurrent.CopyOnWriteArrayList<String>()
+        runner.withPropertyValues("snodra.messaging.instance-id=pod-7")
+            .withBean("first", HubNoticeListener::class.java, { HubNoticeListener { heard += "first ${it.type}" } })
+            .withBean("second", HubNoticeListener::class.java, { HubNoticeListener { heard += "second ${it.type}" } })
+            .run { context ->
+                assertEquals(null, context.startupFailure)
+                kotlinx.coroutines.runBlocking { assertTrue(context.getBean(HubConnections::class.java).awaitRegistered(java.time.Duration.ofSeconds(5))) }
+                hub.inject("pod-7", ServerMessage.newBuilder().setNotice(Notice.newBuilder().setKind(NoticeKind.NOTICE_KIND_DEPRECATED).setType("test.Ping")).build())
+                org.awaitility.kotlin.await.atMost(java.time.Duration.ofSeconds(5)).until { heard.size == 2 }
+                assertEquals(setOf("first test.Ping", "second test.Ping"), heard.toSet())
+            }
     }
 
     @Test fun `an application's own MessagingMetrics bean replaces the Micrometer one`() {

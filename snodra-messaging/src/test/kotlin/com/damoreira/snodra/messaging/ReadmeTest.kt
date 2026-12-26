@@ -176,7 +176,7 @@ class ReadmeTest {
 
         val REPOSITORY_SECTIONS = listOf(
             "What it is", "Install", "Add-ons", "A message type", "A handler", "An event",
-            "Documentation", "Contributing", "Releases", "License",
+            "Hub notices", "Documentation", "Contributing", "Releases", "License",
         )
         val CORE_SECTIONS = listOf(
             "What it is", "Install", "A message type", "A handler", "An event", "Documentation", "Contributing", "Releases", "License",

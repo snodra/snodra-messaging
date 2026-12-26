@@ -18,6 +18,7 @@ import com.damoreira.snodra.server.v1.Heartbeat
 import com.damoreira.snodra.server.v1.HubGrpcKt
 import com.damoreira.snodra.server.v1.InstanceStatus
 import com.damoreira.snodra.server.v1.MessageContract
+import com.damoreira.snodra.server.v1.Notice
 import com.damoreira.snodra.server.v1.ProcessorStatus
 import com.damoreira.snodra.server.v1.Permits
 import com.damoreira.snodra.server.v1.Register
@@ -232,6 +233,10 @@ internal object ReconnectBackoff {
  * Processor control: a `ControlRequest` goes to [control] in arrival order from one lane per stream, never
  * from the read loop (a control handler that blocks holds up only the control requests behind it, not the stream), and its
  * `ControlReply` is written on the stream it arrived on.
+ *
+ * Notices: a `Notice` (before the ack as after it) is logged at `warn` once per (kind, type, payload version, response version,
+ * event) on its stream and handed to [onNotice] on the read loop; [HubConnections] counts it and delivers it to the
+ * [HubNoticeListener]s from a lane of its own. A kind this library does not know is [HubNoticeKind.UNKNOWN].
  */
 class HubConnection(
     private val channelFactory: () -> ManagedChannel,
@@ -263,6 +268,8 @@ class HubConnection(
     private val clock: Clock = Clock.systemUTC(),
     /** Serves the hub's `ControlRequest`s; without event processors every one is `UNKNOWN_PROCESSOR`. */
     private val control: ControlInbound = NO_PROCESSOR_CONTROL,
+    /** Called on the read loop for every `Notice` (after its log line): must return at once ([HubConnections] counts it and queues it for the listeners). */
+    private val onNotice: (HubNotice) -> Unit = {},
 ) : HubTransport {
     private val log = LoggerFactory.getLogger(HubConnection::class.java)
 
@@ -357,6 +364,8 @@ class HubConnection(
         @Volatile var draining = false
         /** The `ControlRequest`s read on this stream and not yet handed to the control, in arrival order. */
         val controls = Channel<ControlRequest>(Channel.UNLIMITED)
+        /** The contracts a `Notice` was logged for on this stream: (kind, type, payload version, response version, event). */
+        val noticesLogged: MutableSet<List<Any>> = ConcurrentHashMap.newKeySet()
 
         // The silent-hub watch, armed by the ack (guarded by itself): the last sign of life (the ack, then each echo; System.nanoTime)
         // and the heartbeats written since it.
@@ -1251,6 +1260,7 @@ class HubConnection(
             }
             message.hasControl() -> stream.controls.trySend(message.control)
             message.hasRegisterAck() -> onAck(stream, message.registerAck)
+            message.hasNotice() -> notice(stream, message.notice)
             message.hasHeartbeat() -> {
                 stream.echoed()
                 val sentAt = message.heartbeat.sentAtMs
@@ -1259,6 +1269,22 @@ class HubConnection(
                 if (current === stream) acknowledged.value = maxOf(acknowledged.value, generation)
             }
         }
+    }
+
+    /**
+     * A `Notice`, before the ack as after it: logged at `warn` once per contract and kind on this stream (the hub sends one at most once
+     * per contract per session per hour; a new stream logs it again), then handed to [onNotice]. An unknown kind is [HubNoticeKind.UNKNOWN].
+     */
+    private fun notice(stream: Stream, message: Notice) {
+        val notice = HubNotice.of(message, stream.ack?.hubId?.ifEmpty { target } ?: target)
+        if (stream.noticesLogged.add(listOf(notice.kind, notice.type, notice.payloadVersion, notice.responseVersion, notice.event))) {
+            val contract = if (notice.event) "event ${notice.type} v${notice.payloadVersion}" else "${notice.type} v${notice.payloadVersion} (response v${notice.responseVersion})"
+            log.warn(
+                "Hub {} sent a {} notice for {}: {}{}", notice.hubId, notice.kind.label, contract, notice.message,
+                notice.retireAt?.let { " (retires at $it)" } ?: "",
+            )
+        }
+        onNotice(notice)
     }
 
     /** A `RegisterAck`: the first one of the stream completes the handshake, a later one (a re-registration) replaces the values. */

@@ -10,6 +10,7 @@ import com.damoreira.snodra.messaging.codec.SchemaGenerator
 import com.damoreira.snodra.messaging.handler.HandlerInvoker
 import com.damoreira.snodra.messaging.handler.HandlerRegistry
 import com.damoreira.snodra.messaging.hub.HubClientMetrics
+import com.damoreira.snodra.messaging.hub.HubNoticeListener
 import com.damoreira.snodra.messaging.hub.HubBus
 import com.damoreira.snodra.messaging.hub.DefaultHubChannelFactory
 import com.damoreira.snodra.messaging.hub.HubChannelFactory
@@ -127,6 +128,7 @@ class HubAutoConfiguration {
         typeResolver: MessageTypeResolver,
         sagaStages: ObjectProvider<SagaStage>,
         resourceLoader: ResourceLoader,
+        noticeListeners: ObjectProvider<HubNoticeListener>,
     ): HubLifecycle {
         val hub = properties.hub
         // First: a client certificate next to a token or OAuth2 fails with that message, before any token file is read.
@@ -161,6 +163,8 @@ class HubAutoConfiguration {
             processors = { processorStatus.getIfAvailable()?.processorStatuses().orEmpty() },
             // Looked up per request, as the status: an instance without event processors answers UNKNOWN_PROCESSOR.
             control = { request, reply -> (processorControl.getIfAvailable() ?: NO_PROCESSOR_CONTROL).handle(request, reply) },
+            // Looked up per notice, in @Order: the application's HubNoticeListener beans (none is fine).
+            noticeListeners = { noticeListeners.orderedStream().toList() },
         )
         // The documents come from the application's codec: the property names a schema declares are the ones its mapper writes.
         val contracts = MessageContracts(typeResolver, SchemaGenerator(typeResolver, codec.mapper), resourceLoader.classLoader ?: HubLifecycle::class.java.classLoader)

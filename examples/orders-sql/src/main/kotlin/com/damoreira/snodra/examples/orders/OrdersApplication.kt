@@ -7,9 +7,11 @@ import com.damoreira.snodra.messaging.api.Event
 import com.damoreira.snodra.messaging.api.MessageType
 import com.damoreira.snodra.messaging.handler.CommandHandler
 import com.damoreira.snodra.messaging.handler.EventHandler
+import com.damoreira.snodra.messaging.hub.HubNoticeListener
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
+import org.springframework.context.annotation.Bean
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
@@ -20,7 +22,16 @@ import org.springframework.transaction.support.TransactionTemplate
  * `snodra_*` tables live in the same database, so an order row and the event announcing it commit in one transaction.
  */
 @SpringBootApplication
-class OrdersApplication
+class OrdersApplication {
+    private val log = LoggerFactory.getLogger(OrdersApplication::class.java)
+
+    // snippet:begin hub-notices
+    @Bean
+    fun deprecations() = HubNoticeListener { notice ->
+        log.warn("{} v{} is {}: {} (retires {})", notice.type, notice.payloadVersion, notice.kind, notice.message, notice.retireAt)
+    }
+    // snippet:end
+}
 
 fun main(args: Array<String>) {
     runApplication<OrdersApplication>(*args)
