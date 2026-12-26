@@ -188,7 +188,9 @@ fun deprecations() = HubNoticeListener { notice ->
 ```
 
 Listeners run one notice at a time on a lane of their own, never on the stream's read loop; one that throws is logged
-and the stream goes on. A notice never stops the instance: it keeps working.
+and the stream goes on. The shutdown waits at most 1 s for the notices still queued, after the streams closed; past it no
+listener call starts (one already running is not interrupted) and the rest are dropped, logged at DEBUG with their
+count. A notice never stops the instance: it keeps working.
 
 ## Documentation
 

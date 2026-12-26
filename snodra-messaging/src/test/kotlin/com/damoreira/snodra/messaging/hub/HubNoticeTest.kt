@@ -29,6 +29,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -206,6 +207,62 @@ class HubNoticeTest {
         val failure = appender.list.single { it.level == Level.WARN && it.loggerName == HubConnections::class.java.name && "failed" in it.formattedMessage }
         assertTrue(HubNoticeTest::class.java.name in failure.formattedMessage, failure.formattedMessage) // the listener's class (a lambda in this test)
         assertEquals(StackOverflowError::class.java.name, failure.throwableProxy?.className, "the stack trace is kept")
+    }
+
+    @Test fun `a listener throwing a CancellationException does not end the listeners' lane`() = runBlocking {
+        val seen = CopyOnWriteArrayList<HubNotice>()
+        val conns = client(
+            "a",
+            listOf(HubNoticeListener { if (it.type == "orders.First") throw java.util.concurrent.CancellationException("gave up") }, HubNoticeListener { seen += it }),
+        )
+        conns.start()
+        assertTrue(conns.awaitRegistered(wait))
+
+        hub.inject("a", notice(type = "orders.First"))
+        hub.inject("a", notice(type = "orders.Second"))
+        eventually { seen.map { it.type } == listOf("orders.First", "orders.Second") }
+        val failure = appender.list.single { it.level == Level.WARN && it.loggerName == HubConnections::class.java.name && "failed" in it.formattedMessage }
+        assertEquals(java.util.concurrent.CancellationException::class.java.name, failure.throwableProxy?.className, "logged with its stack trace")
+        hub.inject("a", notice(type = "orders.Third"))
+        eventually { seen.size == 3 }
+    }
+
+    @Test fun `after stop a queued notice has completed or never runs`() = runBlocking {
+        val started = AtomicInteger()
+        val finished = AtomicInteger()
+        val conns = client(
+            "a",
+            listOf(HubNoticeListener { started.incrementAndGet(); Thread.sleep(150); finished.incrementAndGet() }),
+        )
+        conns.start()
+        assertTrue(conns.awaitRegistered(wait))
+        repeat(10) { hub.inject("a", notice(type = "orders.N$it")) }
+        eventually { (0 until 10).all { conns.noticesReceived("deprecated" to "orders.N$it") == 1.0 } }
+
+        val log = LoggerFactory.getLogger(HubConnections::class.java) as Logger
+        val level = log.level
+        log.level = Level.DEBUG
+        val began = System.nanoTime()
+        try { conns.stop() } finally { log.level = level }
+        val tookMs = (System.nanoTime() - began) / 1_000_000
+        val atReturn = started.get()
+        assertTrue(atReturn in 1 until 10, "$atReturn")
+        assertTrue(tookMs < 3_000, "stop waits at most about 1 s for the notices: $tookMs ms")
+        delay(800)
+        assertEquals(atReturn, started.get(), "no listener call starts after stop")
+        assertEquals(atReturn, finished.get(), "one already running completes")
+        assertTrue(appender.list.any { it.level == Level.DEBUG && "dropped" in it.formattedMessage }, "the dropped notices are logged at debug")
+    }
+
+    @Test fun `stop waits for the queued notices within the bound`() = runBlocking {
+        val finished = AtomicInteger()
+        val conns = client("a", listOf(HubNoticeListener { Thread.sleep(20); finished.incrementAndGet() }))
+        conns.start()
+        assertTrue(conns.awaitRegistered(wait))
+        repeat(5) { hub.inject("a", notice(type = "orders.N$it")) }
+        eventually { (0 until 5).all { conns.noticesReceived("deprecated" to "orders.N$it") == 1.0 } }
+        conns.stop()
+        assertEquals(5, finished.get())
     }
 
     @Test fun `a notice before the RegisterAck is handled the same way`() = runBlocking {

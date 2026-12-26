@@ -18,7 +18,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -278,24 +280,66 @@ class HubConnections(
         notices.trySend(notice)
     }
 
-    /** The listeners' lane: one notice at a time, in arrival order, never on a read loop; a listener that throws is logged and skipped. */
+    /** The listeners' lane, once started; awaited (bounded) by [stop]. */
+    private var noticeLane: Job? = null
+
+    /** Guards [noticesStopped] and [noticeInCall]: a listener call starts only while the lane is not stopped, in one step. */
+    private val noticeLock = Any()
+
+    /** Set by [stop] once it stopped waiting for the lane: no listener call starts any more. */
+    @Volatile private var noticesStopped = false
+
+    /** True while a listener call runs on the lane. */
+    private var noticeInCall = false
+
+    /**
+     * The listeners' lane: one notice at a time, in arrival order, never on a read loop; a listener that throws is logged and skipped.
+     * Ends when [stop] closed the queue and it is empty, or when [stop] gave up waiting ([noticesStopped]).
+     */
     private suspend fun deliverNotices() {
         for (notice in notices) {
+            if (noticesStopped) return
             val listeners = runCatching(noticeListeners).getOrElse {
                 log.warn("Looking up the hub notice listeners failed: {}", it.toString())
                 emptyList()
             }
             for (listener in listeners) {
+                synchronized(noticeLock) {
+                    if (noticesStopped) return
+                    noticeInCall = true
+                }
                 try {
                     listener.onNotice(notice)
-                } catch (e: CancellationException) {
-                    throw e
                 } catch (e: Throwable) {
+                    // Only the lane's own cancellation ends it: a listener's CancellationException is a failure like any other.
+                    if (e is CancellationException && !currentCoroutineContext().isActive) throw e
                     // Any Throwable, an Error too: the lane must outlive every listener, or the notices behind it pile up unseen.
                     log.warn("Hub notice listener {} failed on the {} notice for {}", listener::class.java.name, notice.kind.label, notice.type, e)
+                } finally {
+                    synchronized(noticeLock) { noticeInCall = false }
                 }
             }
         }
+    }
+
+    /**
+     * No notice is queued after this; the queued ones get at most [NOTICE_DRAIN_TIMEOUT] to reach the listeners. Past it no listener
+     * call starts any more (one already running is not interrupted) and the notices left are dropped, logged at debug with their count.
+     */
+    private suspend fun stopNotices() {
+        notices.close()
+        val lane = synchronized(lock) { noticeLane } ?: return
+        if (withTimeoutOrNull(NOTICE_DRAIN_TIMEOUT.toMillis()) { lane.join() } != null) return
+        val running = synchronized(noticeLock) {
+            noticesStopped = true
+            noticeInCall
+        }
+        var dropped = 0
+        while (notices.tryReceive().isSuccess) dropped++
+        log.debug(
+            "Hub notice listeners not done within {}: {} hub notice(s) dropped, their listeners not called{}",
+            DurationText.of(NOTICE_DRAIN_TIMEOUT), dropped, if (running) " (one listener call still running)" else "",
+        )
     }
 
     /** The kept connections (live or reconnecting), in target order; duplicates and drained targets excluded. */
@@ -317,7 +361,8 @@ class HubConnections(
                 }
             }
             settings.clientCertificate?.let { certificate -> jobs += scope.launch { certificateLoop(certificate) } }
-            jobs += scope.launch(handlerDispatcher) { deliverNotices() }
+            // Not in [jobs]: [stop] lets it finish the queued notices (bounded) instead of cancelling it.
+            noticeLane = scope.launch(handlerDispatcher) { deliverNotices() }
         }
         if (targets is HubTargets.Static) add(targets.targets)
     }
@@ -497,9 +542,13 @@ class HubConnections(
 
     private fun shuttingDown(request: Request) = HubUnavailableException("'${request.type}' not sent: the app is shutting down")
 
-    /** Closes every stream, stops reconnecting and resolving, and fails every request in flight. */
+    /**
+     * Closes every stream, stops reconnecting and resolving, and fails every request in flight. The hub notices already queued get at
+     * most [NOTICE_DRAIN_TIMEOUT] to reach the listeners: when this returns, a listener call has either started or never runs.
+     */
     suspend fun stop() {
         beginShutdown()
+        notices.close()
         val members = synchronized(lock) {
             stopped = true
             jobs.forEach { it.cancel() }
@@ -513,6 +562,7 @@ class HubConnections(
             member.watcher.cancel()
             member.connection.stop()
         }
+        stopNotices()
     }
 
     private fun choose(request: Request, candidates: List<HubConnection>): HubConnection? = when {
@@ -819,6 +869,9 @@ class HubConnections(
          * was"). A hub that was not live when chosen, or a stream that closed before the request could be queued, is no move.
          */
         const val MAX_UNWRITTEN_MOVES = 8
+
+        /** How long [stop] waits for the listeners of the hub notices still queued. */
+        val NOTICE_DRAIN_TIMEOUT: Duration = Duration.ofSeconds(1)
     }
 
     private suspend fun drain(member: Member) {
