@@ -50,7 +50,7 @@ nothing it does not: the buses, the handlers, the stores and the tests.
 - **Metrics** through Micrometer, bound when the application has a `MeterRegistry`.
 - **Testing kits** for event stores, message stores and handlers, with Testcontainers: `InMemoryBuses`,
   `@SnodraInMemory`, `InProcessHub` and `SagaTestFixture`.
-- **Checked by tests anyone can run**: the 39 checks of the conformance runner against `examples/conformance-service`,
+- **Checked by tests anyone can run**: the 40 checks of the conformance runner against `examples/conformance-service`,
   the event-store and message-store kits on every store add-on, and end-to-end tests against the real hub image.
 
 ## Install

@@ -9,7 +9,7 @@ import com.damoreira.snodra.messaging.api.StreamingQuery
 import com.damoreira.snodra.messaging.api.SubscriptionQuery
 import tools.jackson.databind.JsonNode
 
-// The fixed types of the conformance contract (snodra-conformance contract version 2; their JSON Schemas in
+// The fixed types of the conformance contract (snodra-conformance contract version 3; their JSON Schemas in
 // contract/). Most payloads are any JSON value: such a message is the JSON document itself.
 
 /** A message whose payload is any JSON document, written and read as that document. */
