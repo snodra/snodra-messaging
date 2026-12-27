@@ -194,7 +194,7 @@ count. A notice never stops the instance: it keeps working.
 
 ## Documentation
 
-The library needs **Snodra Server 0.8.0 or later**: it speaks the `hub.proto` of 0.10.0 (CI tests against 0.11.1),
+The library needs **Snodra Server 0.8.0 or later**: it speaks the `hub.proto` of 0.10.0 (CI tests against 0.13.1),
 whose additions since 0.8.0 an older hub never sends, and a 0.7 hub reports a dead-letter retry the library answers
 `Skipped` as a failure. The hub's schema catalogue must be on
 (the default): the library declares the contract of every handled type and consumed event. Kotlin generates its own
