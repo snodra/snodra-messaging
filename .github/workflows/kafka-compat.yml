@@ -65,25 +65,28 @@ jobs:
             esac
           fi
           results=snodra-messaging-kafka/build/test-results/test
-          total=0 passed=0 failed=""
+          # The kit's checks a Kafka broker cannot run, for it declares lag and replay; any other skip fails the leg.
+          expected_skips="KafkaEventStoreConformanceTest.adminWithoutReplayIsUnsupported() KafkaEventStoreConformanceTest.lagUnknownWithoutCapability()"
+          total=0 passed=0 skipped=0 failed="" unexpected=""
           if compgen -G "$results/*.xml" > /dev/null; then
-            read -r total skipped failures errors < <(
-              grep -ho '<testsuite [^>]*' "$results"/*.xml | perl -ne '
-                /tests="(\d+)"/ and $t += $1; /skipped="(\d+)"/ and $s += $1;
-                /failures="(\d+)"/ and $f += $1; /errors="(\d+)"/ and $e += $1;
-                END { print join(" ", $t + 0, $s + 0, $f + 0, $e + 0), "\n" }')
-            total=$((total - skipped))
-            passed=$((total - failures - errors))
-            failed=$(perl -0ne 'while (/<testcase name="([^"]*)" classname="([^"]*)"[^>]*>\s*<(failure|error)/g) { my ($n, $c) = ($1, $2); $c =~ s/.*\.//; print "$c.$n, " }' "$results"/*.xml | sed 's/, $//')
+            cases() { perl -0ne 'while (/<testcase name="([^"]*)" classname="([^"]*)"[^>]*>\s*<('"$1"')/g) { my ($n, $c) = ($1, $2); $c =~ s/.*\.//; print "$c.$n\n" }' "$results"/*.xml; }
+            total=$(grep -ho '<testsuite [^>]*' "$results"/*.xml | perl -ne '/tests="(\d+)"/ and $t += $1; END { print $t + 0, "\n" }')
+            failed=$(cases 'failure|error' | paste -sd, - | sed 's/,/, /g')
+            skips=$(cases 'skipped' | sort)
+            skipped=$(printf '%s' "$skips" | grep -c . || true)
+            unexpected=$(comm -23 <(printf '%s\n' "$skips" | grep .) <(tr ' ' '\n' <<< "$expected_skips" | sort) | paste -sd, - | sed 's/,/, /g')
+            passed=$((total - skipped - $(cases 'failure|error' | grep -c . || true)))
           fi
           if [ -n "$failed" ]; then
             line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: failed: $failed"
           elif [ "$total" -eq 0 ]; then
             line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: failed: no test ran"
+          elif [ -n "$unexpected" ]; then
+            line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: failed: unexpected skip: $unexpected"
           else
-            line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: $passed/$total passed"
+            line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: $passed/$((total - skipped)) passed ($skipped skipped)"
           fi
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          # A broker that never started leaves failures or no passed test: the leg fails, never a green 0/0.
-          if [ -n "$failed" ] || [ "$passed" -eq 0 ]; then exit 1; fi
+          # A broker that never started leaves failures, unexpected skips or no passed test: the leg fails, never a green 0/0.
+          if [ -n "$failed" ] || [ -n "$unexpected" ] || [ "$passed" -eq 0 ]; then exit 1; fi
