@@ -85,3 +85,5 @@ jobs:
           fi
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          # A broker that never started leaves failures or no passed test: the leg fails, never a green 0/0.
+          if [ -n "$failed" ] || [ "$passed" -eq 0 ]; then exit 1; fi
