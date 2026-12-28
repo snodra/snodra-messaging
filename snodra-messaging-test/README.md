@@ -31,7 +31,8 @@ The test helpers of `snodra-messaging`, from a unit test without Docker to a ser
   and processor control), for hub-client tests without a container.
 - `EventStoreConformanceTest` and `MessageStoreConformanceTest`: the conformance kits every store add-on passes, a
   third party's included.
-- `SnodraContainers`: unstarted Testcontainers definitions for Kafka, MongoDB (a single-node replica set), PostgreSQL,
+- `SnodraContainers`: unstarted Testcontainers definitions for Kafka (`kafkaBroker()`: Apache Kafka or Redpanda, as
+  `SNODRA_KAFKA_TEST_FLAVOUR` and `SNODRA_KAFKA_TEST_IMAGE` say), MongoDB (a single-node replica set), PostgreSQL,
   MySQL and the hub image under test (`SNODRA_SERVER_IMAGE`, default `snodra-server:dev`), with access control, TLS, JWT
   and mTLS variants; `SnodraTestKafka` reads an event back from a topic.
 

@@ -29,7 +29,23 @@ object SnodraContainers {
 
     private val hubImage: String get() = System.getenv("SNODRA_SERVER_IMAGE") ?: "snodra-server:dev"
 
+    /** The Redpanda image a [kafkaBroker] of flavour `redpanda` runs unless `SNODRA_KAFKA_TEST_IMAGE` names another. */
+    const val REDPANDA_IMAGE = "redpandadata/redpanda:v26.3.2@sha256:ba4172f2ca0b196344b96a41e0ce557ddd3fab46523b0724df313ab87886ecdd"
+
+    /** Apache Kafka ([KAFKA_IMAGE]), whatever `SNODRA_KAFKA_TEST_FLAVOUR` says; [kafkaBroker] follows the variables. */
     fun kafka(): KafkaContainer = KafkaContainer(DockerImageName.parse(KAFKA_IMAGE)).withReuse(true)
+
+    /**
+     * The Kafka-compatible broker the environment names, one node: `SNODRA_KAFKA_TEST_FLAVOUR` (`apache`, the default, or
+     * `redpanda`) and `SNODRA_KAFKA_TEST_IMAGE` (default [KAFKA_IMAGE] or [REDPANDA_IMAGE]). An unknown flavour fails here.
+     */
+    fun kafkaBroker(): KafkaBroker {
+        val flavour = KafkaFlavour.fromEnvironment()
+        return kafkaBroker(flavour, KafkaFlavour.imageFromEnvironment(flavour))
+    }
+
+    /** A broker of [flavour] running [image] (default the flavour's pinned image), regardless of the environment. */
+    fun kafkaBroker(flavour: KafkaFlavour, image: String = flavour.defaultImage): KafkaBroker = KafkaBroker.of(flavour, image)
 
     /**
      * MongoDB ([MONGO_IMAGE]) as a single-node replica set. Its open-file limit is MongoDB's recommended 64000: WiredTiger
