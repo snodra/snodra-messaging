@@ -1,0 +1,87 @@
+name: kafka-compat
+
+# The Kafka add-on's tests (the event-store conformance kit included) against each Kafka-compatible broker. Not a required
+# check: no other job or workflow waits on it, and the release does not depend on it.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The event is part of the group: a push to main never cancels the weekly run, nor the weekly run a push's.
+concurrency:
+  group: kafka-compat-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
+  TESTCONTAINERS_RYUK_DISABLED: "true"
+
+jobs:
+  kafka-compat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        flavour: [apache, redpanda]
+    env:
+      SNODRA_KAFKA_TEST_FLAVOUR: ${{ matrix.flavour }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: The Kafka add-on's tests and conformance kit
+        run: ./gradlew :snodra-messaging-kafka:test --no-daemon
+
+      # One line per leg, in the log and in the step summary.
+      - name: Result
+        if: always()
+        run: |
+          image="${SNODRA_KAFKA_TEST_IMAGE:-}"
+          if [ -z "$image" ]; then
+            case "$SNODRA_KAFKA_TEST_FLAVOUR" in
+              apache) image=$(sed -n 's/.*const val KAFKA_IMAGE = "\(.*\)"/\1/p' snodra-messaging-test/src/main/kotlin/com/damoreira/snodra/messaging/test/SnodraContainers.kt) ;;
+              redpanda) image=$(sed -n 's/.*const val REDPANDA_IMAGE = "\(.*\)"/\1/p' snodra-messaging-test/src/main/kotlin/com/damoreira/snodra/messaging/test/SnodraContainers.kt) ;;
+            esac
+          fi
+          results=snodra-messaging-kafka/build/test-results/test
+          total=0 passed=0 failed=""
+          if compgen -G "$results/*.xml" > /dev/null; then
+            read -r total skipped failures errors < <(
+              grep -ho '<testsuite [^>]*' "$results"/*.xml | perl -ne '
+                /tests="(\d+)"/ and $t += $1; /skipped="(\d+)"/ and $s += $1;
+                /failures="(\d+)"/ and $f += $1; /errors="(\d+)"/ and $e += $1;
+                END { print join(" ", $t + 0, $s + 0, $f + 0, $e + 0), "\n" }')
+            total=$((total - skipped))
+            passed=$((total - failures - errors))
+            failed=$(perl -0ne 'while (/<testcase name="([^"]*)" classname="([^"]*)"[^>]*>\s*<(failure|error)/g) { my ($n, $c) = ($1, $2); $c =~ s/.*\.//; print "$c.$n, " }' "$results"/*.xml | sed 's/, $//')
+          fi
+          if [ -n "$failed" ]; then
+            line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: failed: $failed"
+          elif [ "$total" -eq 0 ]; then
+            line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: failed: no test ran"
+          else
+            line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: $passed/$total passed"
+          fi
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
