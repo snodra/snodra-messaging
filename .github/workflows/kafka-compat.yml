@@ -50,8 +50,10 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
+      # `--rerun` forces this one test task to execute: the build cache (on for the dependencies' compile tasks) would
+      # otherwise replay a stored result whenever the inputs are unchanged, and the leg would test no broker.
       - name: The Kafka add-on's tests and conformance kit
-        run: ./gradlew :snodra-messaging-kafka:test --no-daemon
+        run: ./gradlew :snodra-messaging-kafka:test --rerun --no-daemon --console=plain 2>&1 | tee gradle-test.log
 
       # One line per leg, in the log and in the step summary.
       - name: Result
@@ -76,6 +78,14 @@ jobs:
             skipped=$(printf '%s' "$skips" | grep -c . || true)
             unexpected=$(comm -23 <(printf '%s\n' "$skips" | grep .) <(tr ' ' '\n' <<< "$expected_skips" | sort) | paste -sd, - | sed 's/,/, /g')
             passed=$((total - skipped - $(cases 'failure|error' | grep -c . || true)))
+          fi
+          # The test task must have executed in this run, not been replayed from the cache or found up to date.
+          task=$(grep -E '^> Task :snodra-messaging-kafka:test( |$)' gradle-test.log 2>/dev/null | tail -n1 || true)
+          if [ -z "$task" ] || grep -qE 'FROM-CACHE|UP-TO-DATE|NO-SOURCE|SKIPPED' <<< "$task"; then
+            line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: failed: the test task did not execute (${task:-no task line})"
+            echo "$line"
+            echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
           if [ -n "$failed" ]; then
             line="kafka-compat $SNODRA_KAFKA_TEST_FLAVOUR $image: failed: $failed"
