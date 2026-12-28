@@ -135,17 +135,22 @@ class KafkaEventStoreBrokerTest {
         try {
             withTimeout(30_000) { while (subscription.next() !is Delivery) Unit }
             until("a member in the group") { store.admin(spec).members().isNotEmpty() }
-            val refused = Admin.create(mapOf(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to kafka.bootstrapServers)).use { admin ->
-                runCatching {
-                    admin.alterConsumerGroupOffsets(spec.name, mapOf(TopicPartition(source, 0) to OffsetAndMetadata(0)))
+            val partition = TopicPartition(source, 0)
+            Admin.create(mapOf(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to kafka.bootstrapServers)).use { admin ->
+                fun committed() = admin.listConsumerGroupOffsets(spec.name).partitionsToOffsetAndMetadata()
+                    .get(30, TimeUnit.SECONDS)[partition]?.offset()
+                val before = committed()
+                val refused = runCatching {
+                    admin.alterConsumerGroupOffsets(spec.name, mapOf(partition to OffsetAndMetadata(0)))
                         .all().get(30, TimeUnit.SECONDS)
                 }.exceptionOrNull()
+                val cause = (refused as? ExecutionException)?.cause
+                assertTrue(
+                    cause is UnknownMemberIdException || cause is GroupNotEmptyException || cause is RebalanceInProgressException,
+                    "the broker refuses the commit with a member present: $refused",
+                )
+                assertEquals(before, committed(), "the refused commit moved the group's offset")
             }
-            val cause = (refused as? ExecutionException)?.cause
-            assertTrue(
-                cause is UnknownMemberIdException || cause is GroupNotEmptyException || cause is RebalanceInProgressException,
-                "the broker refuses the commit with a member present: $refused",
-            )
         } finally {
             subscription.close()
         }
