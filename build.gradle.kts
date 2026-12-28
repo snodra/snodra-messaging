@@ -75,6 +75,10 @@ subprojects {
         useJUnitPlatform { if (name != "throughputTest") excludeTags("throughput") }
         // A test that hangs fails its task here instead of running into the CI job's limit without a word.
         timeout.set(java.time.Duration.ofMinutes(30))
+        // The broker the Kafka tests start (SnodraContainers.kafkaBroker): another broker is another run, never up to date.
+        for (variable in listOf("SNODRA_KAFKA_TEST_FLAVOUR", "SNODRA_KAFKA_TEST_IMAGE")) {
+            inputs.property(variable, providers.environmentVariable(variable).orElse(""))
+        }
         // In CI the log names every test as it starts: the last one started is the one a hang or a timeout stopped in.
         if (System.getenv("CI") != null) {
             testLogging {

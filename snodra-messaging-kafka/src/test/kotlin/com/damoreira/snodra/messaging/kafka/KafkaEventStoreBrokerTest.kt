@@ -14,8 +14,13 @@ import kotlinx.coroutines.withTimeout
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewTopic
+import org.apache.kafka.clients.consumer.OffsetAndMetadata
 import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.GroupNotEmptyException
+import org.apache.kafka.common.errors.RebalanceInProgressException
+import org.apache.kafka.common.errors.UnknownMemberIdException
 import org.apache.kafka.common.header.internals.RecordHeader
 import org.apache.kafka.common.serialization.ByteArraySerializer
 import org.apache.kafka.common.serialization.StringSerializer
@@ -27,12 +32,13 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import java.util.UUID
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 /** The Kafka event store on a real broker, beyond what the conformance kit asks: throughput and the admin's edges. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class KafkaEventStoreBrokerTest {
-    private val kafka = SnodraContainers.kafka()
+    private val kafka = SnodraContainers.kafkaBroker()
     private val store by lazy { KafkaEventStore(KafkaEventStoreSettings(bootstrapServers = kafka.bootstrapServers)) }
 
     @BeforeAll
@@ -110,6 +116,36 @@ class KafkaEventStoreBrokerTest {
         subscription.close()
         val error = assertThrows(EventStoreException.Failed::class.java) { runBlocking { subscription.next() } }
         assertTrue(error.message!!.contains("closed"), error.message)
+    }
+
+    /**
+     * The admin checks the group's members before it moves offsets, so the kit's refusal never reaches the broker. The broker must
+     * refuse too (the window between the check and the commit): an outside offset commit while the group has a member fails with
+     * one of the errors the admin reads as [EventStoreException.SubscribersActive].
+     */
+    @Test
+    fun `the broker refuses an outside offset commit while the group has a member`() = runBlocking {
+        val source = topic(1)
+        store.publish(event(source, 1))
+        val spec = SubscriptionSpec("refusal.${UUID.randomUUID()}", source)
+        val subscription = store.subscribe(spec)
+        try {
+            withTimeout(30_000) { while (subscription.next() !is Delivery) Unit }
+            until("a member in the group") { store.admin(spec).members().isNotEmpty() }
+            val refused = Admin.create(mapOf(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG to kafka.bootstrapServers)).use { admin ->
+                runCatching {
+                    admin.alterConsumerGroupOffsets(spec.name, mapOf(TopicPartition(source, 0) to OffsetAndMetadata(0)))
+                        .all().get(30, TimeUnit.SECONDS)
+                }.exceptionOrNull()
+            }
+            val cause = (refused as? ExecutionException)?.cause
+            assertTrue(
+                cause is UnknownMemberIdException || cause is GroupNotEmptyException || cause is RebalanceInProgressException,
+                "the broker refuses the commit with a member present: $refused",
+            )
+        } finally {
+            subscription.close()
+        }
     }
 
     private fun event(source: String, n: Int) = OutgoingEvent(

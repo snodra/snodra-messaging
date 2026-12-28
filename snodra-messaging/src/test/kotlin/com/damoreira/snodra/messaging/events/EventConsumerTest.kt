@@ -65,7 +65,7 @@ class RecordingHandlers {
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class EventConsumerTest {
-    private val kafkaContainer = SnodraContainers.kafka()
+    private val kafkaContainer = SnodraContainers.kafkaBroker()
     private val mongoContainer = SnodraContainers.mongo()
     private lateinit var mongo: MongoTemplate
     private lateinit var tx: TransactionTemplate

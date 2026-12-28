@@ -12,6 +12,7 @@ import com.damoreira.snodra.messaging.e2e.processors.OrderPlaced
 import com.damoreira.snodra.messaging.e2e.processors.OrdersProjection
 import com.damoreira.snodra.messaging.e2e.processors.ProcessorsService
 import com.damoreira.snodra.messaging.hub.HubConnections
+import com.damoreira.snodra.messaging.test.KafkaBroker
 import com.damoreira.snodra.messaging.test.SnodraContainers
 import io.micrometer.core.instrument.MeterRegistry
 import kotlinx.coroutines.runBlocking
@@ -32,7 +33,6 @@ import org.springframework.boot.WebApplicationType
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.context.ConfigurableApplicationContext
 import org.testcontainers.containers.GenericContainer
-import org.testcontainers.kafka.KafkaContainer
 import org.testcontainers.mongodb.MongoDBContainer
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -55,7 +55,7 @@ import kotlin.test.assertTrue
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ProcessorsEndToEndTest {
     private var topic = ""
-    private lateinit var kafka: KafkaContainer
+    private lateinit var kafka: KafkaBroker
     private lateinit var mongo: MongoDBContainer
     private val hubs = mutableListOf<GenericContainer<*>>()
     private val contexts = mutableListOf<ConfigurableApplicationContext>()
@@ -65,7 +65,7 @@ class ProcessorsEndToEndTest {
 
     @BeforeAll fun startAll() {
         Assumptions.assumeTrue(SnodraContainers.hubImageAvailable(), "hub image under test not built")
-        kafka = SnodraContainers.kafka().also { it.start() }
+        kafka = SnodraContainers.kafkaBroker().also { it.start() }
         mongo = SnodraContainers.mongo().also { it.start() }
     }
 

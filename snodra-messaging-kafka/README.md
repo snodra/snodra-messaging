@@ -161,6 +161,9 @@ Docker:
 ./gradlew :snodra-messaging-kafka:test
 ```
 
+`SNODRA_KAFKA_TEST_FLAVOUR=redpanda` runs them against Redpanda instead (`apache` is the default), and
+`SNODRA_KAFKA_TEST_IMAGE` replaces the flavour's pinned image. CI's `kafka-compat` job runs both on every push to `main` and weekly.
+
 ## Releases
 
 Released with every module of the repository, under one version: [Releases](https://github.com/snodra/snodra-messaging#releases).

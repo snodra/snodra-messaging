@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class KafkaEventStoreConformanceTest : EventStoreConformanceTest() {
-    private val kafka = SnodraContainers.kafka()
+    private val kafka = SnodraContainers.kafkaBroker()
     private val store = MemoryMessageStore()
     private val opened = mutableListOf<KafkaEventStore>()
     private val topic = "snodra.conformance." + UUID.randomUUID().toString().replace("-", "")

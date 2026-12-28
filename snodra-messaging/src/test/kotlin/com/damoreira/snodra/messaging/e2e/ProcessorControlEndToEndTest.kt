@@ -9,6 +9,7 @@ import com.damoreira.snodra.messaging.e2e.control.ItemAdded
 import com.damoreira.snodra.messaging.e2e.control.Ledger
 import com.damoreira.snodra.messaging.e2e.control.Notifier
 import com.damoreira.snodra.messaging.hub.HubConnections
+import com.damoreira.snodra.messaging.test.KafkaBroker
 import com.damoreira.snodra.messaging.test.SnodraContainers
 import kotlinx.coroutines.runBlocking
 import org.apache.kafka.clients.admin.AdminClient
@@ -28,7 +29,6 @@ import org.springframework.boot.WebApplicationType
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.context.ConfigurableApplicationContext
 import org.testcontainers.containers.GenericContainer
-import org.testcontainers.kafka.KafkaContainer
 import org.testcontainers.mongodb.MongoDBContainer
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -51,7 +51,7 @@ import kotlin.test.assertTrue
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ProcessorControlEndToEndTest {
-    private lateinit var kafka: KafkaContainer
+    private lateinit var kafka: KafkaBroker
     private lateinit var mongo: MongoDBContainer
     private lateinit var hub: GenericContainer<*>
     private lateinit var ctx: ConfigurableApplicationContext
@@ -62,7 +62,7 @@ class ProcessorControlEndToEndTest {
 
     @BeforeAll fun startAll() {
         Assumptions.assumeTrue(SnodraContainers.hubImageAvailable(), "hub image under test not built")
-        kafka = SnodraContainers.kafka().also { it.start() }
+        kafka = SnodraContainers.kafkaBroker().also { it.start() }
         mongo = SnodraContainers.mongo().also { it.start() }
         AdminClient.create(mapOf<String, Any>("bootstrap.servers" to kafka.bootstrapServers)).use {
             it.createTopics(listOf(NewTopic(topic, 2, 1.toShort()))).all().get()

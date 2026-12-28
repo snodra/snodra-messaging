@@ -99,7 +99,7 @@ private class EkTranslator(private val codec: JsonCodec) : ExternalRecordTransla
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 /** Partner sources read through the core's [ExternalSources] from the Kafka add-on's [KafkaExternalSource]. */
 class ExternalSourcesTest {
-    private val kafkaContainer = SnodraContainers.kafka()
+    private val kafkaContainer = SnodraContainers.kafkaBroker()
     private val mongoContainer = SnodraContainers.mongo()
     private lateinit var mongo: MongoTemplate
     private lateinit var store: MessageStore

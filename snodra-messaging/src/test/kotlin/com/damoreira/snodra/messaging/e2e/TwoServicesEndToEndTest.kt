@@ -15,6 +15,7 @@ import com.damoreira.snodra.messaging.e2e.b.ServiceB
 import com.damoreira.snodra.messaging.e2e.b.ServiceBHandlers
 import com.damoreira.snodra.messaging.fixtures.TestJwt
 import com.damoreira.snodra.messaging.hub.HubConnections
+import com.damoreira.snodra.messaging.test.KafkaBroker
 import com.damoreira.snodra.messaging.test.SnodraContainers
 import kotlinx.coroutines.runBlocking
 import org.apache.kafka.clients.admin.AdminClient
@@ -35,7 +36,6 @@ import com.nimbusds.jwt.SignedJWT
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
 import org.testcontainers.containers.GenericContainer
-import org.testcontainers.kafka.KafkaContainer
 import org.testcontainers.mongodb.MongoDBContainer
 import java.time.Duration
 import java.time.Instant
@@ -171,7 +171,7 @@ class TwoServicesEndToEndTest {
 
     companion object {
         private const val TOPIC = "snodra.events"
-        private var kafka: KafkaContainer? = null
+        private var kafka: KafkaBroker? = null
         private var mongo: MongoDBContainer? = null
         private var hub: GenericContainer<*>? = null
         private var contextA: ConfigurableApplicationContext? = null
@@ -182,7 +182,7 @@ class TwoServicesEndToEndTest {
         @BeforeAll
         fun startAll() {
             Assumptions.assumeTrue(SnodraContainers.hubImageAvailable(), "snodra-server image not built")
-            kafka = SnodraContainers.kafka().also { it.start() }
+            kafka = SnodraContainers.kafkaBroker().also { it.start() }
             mongo = SnodraContainers.mongo().also { it.start() }
             hub = SnodraContainers.hub().withEnv("SNODRA_SERVER_OTLP_ENDPOINT", "").also { it.start() }
             createTopic(kafka!!.bootstrapServers)

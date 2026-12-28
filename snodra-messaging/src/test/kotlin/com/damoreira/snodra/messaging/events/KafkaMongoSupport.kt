@@ -34,7 +34,7 @@ import java.util.UUID
  * producing, committed offsets.
  */
 class KafkaMongoSupport(database: String) {
-    val kafkaContainer: org.testcontainers.kafka.KafkaContainer = SnodraContainers.kafka().also { it.start() }
+    val kafkaContainer: com.damoreira.snodra.messaging.test.KafkaBroker = SnodraContainers.kafkaBroker().also { it.start() }
     val mongoContainer: org.testcontainers.mongodb.MongoDBContainer = SnodraContainers.mongo().also { it.start() }
     private val factory = SimpleMongoClientDatabaseFactory(MongoClients.create(mongoContainer.connectionString + "/?directConnection=true"), database)
     val mongo = MongoTemplate(factory)
@@ -48,7 +48,7 @@ class KafkaMongoSupport(database: String) {
         for (name in listOf("processed_events", "dead_letters")) if (!mongo.collectionExists(name)) mongo.createCollection(name)
     }
     val codec = JsonCodec()
-    val bootstrapServers: String = kafkaContainer.getBootstrapServers()
+    val bootstrapServers: String = kafkaContainer.bootstrapServers
     val kafka = KafkaProducer(
         mapOf<String, Any>(
             ProducerConfig.BOOTSTRAP_SERVERS_CONFIG to bootstrapServers,

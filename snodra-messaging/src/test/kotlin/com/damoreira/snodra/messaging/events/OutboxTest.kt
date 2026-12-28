@@ -46,7 +46,7 @@ import kotlin.test.assertTrue
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OutboxTest {
-    private val kafkaContainer = SnodraContainers.kafka()
+    private val kafkaContainer = SnodraContainers.kafkaBroker()
     private val mongoContainer = SnodraContainers.mongo()
     private lateinit var mongo: MongoTemplate
     private lateinit var txManager: MongoTransactionManager
