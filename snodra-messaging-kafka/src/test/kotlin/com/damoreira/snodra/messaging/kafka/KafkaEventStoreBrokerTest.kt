@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import java.util.UUID
@@ -61,8 +62,10 @@ class KafkaEventStoreBrokerTest {
     /**
      * A reader that acknowledges at once must not wait on the queue: 10 000 events through a subscription well above the
      * 1 000 events a second that holding every partition until the queue was empty (a 100 ms poll per batch of 100) allowed.
+     * A throughput floor: tagged `throughput`, run alone with `./gradlew throughputTest` (it timed out once on a shared runner).
      */
     @Test
+    @Tag("throughput")
     fun `a subscription that acknowledges at once reads thousands of events a second`() = runBlocking {
         val source = topic(2)
         val total = 10_000

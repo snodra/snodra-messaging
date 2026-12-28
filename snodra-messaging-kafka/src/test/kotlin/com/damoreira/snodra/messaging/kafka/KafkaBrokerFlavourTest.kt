@@ -55,7 +55,8 @@ class KafkaBrokerFlavourTest {
                 val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
                 var records = consumer.poll(Duration.ofMillis(200))
                 while (records.isEmpty && System.nanoTime() < deadline) records = consumer.poll(Duration.ofMillis(200))
-                val record = records.single()
+                assertEquals(1, records.count(), "one record back from $topic within 30 s, got ${records.count()}")
+                val record = records.first()
                 assertEquals("hello ${expected.id}", record.value())
                 assertEquals("e1", String(record.headers().lastHeader("id").value()))
             }
