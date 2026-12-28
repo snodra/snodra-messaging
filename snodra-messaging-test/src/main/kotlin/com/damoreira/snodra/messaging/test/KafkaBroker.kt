@@ -60,7 +60,7 @@ class KafkaBroker internal constructor(
     companion object {
         internal fun of(flavour: KafkaFlavour, image: String): KafkaBroker = when (flavour) {
             KafkaFlavour.APACHE -> {
-                val container = KafkaContainer(dockerImageName(image)).withReuse(true)
+                val container = KafkaContainer(dockerImageName(image).asCompatibleSubstituteFor("apache/kafka")).withReuse(true)
                 KafkaBroker(flavour, image, container) { container.bootstrapServers }
             }
             KafkaFlavour.REDPANDA -> {

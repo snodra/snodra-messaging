@@ -44,4 +44,11 @@ class KafkaFlavourTest {
             ).asCanonicalNameString(),
         )
     }
+
+    @Test
+    fun `an Apache Kafka image from a mirror is accepted as Apache Kafka`() {
+        // KafkaContainer refuses at construction an image it does not know as apache/kafka; nothing is pulled here.
+        val broker = SnodraContainers.kafkaBroker(KafkaFlavour.APACHE, "mirror.example.com:5000/library/kafka:4.4.0")
+        assertEquals("mirror.example.com:5000/library/kafka:4.4.0", broker.image)
+    }
 }
